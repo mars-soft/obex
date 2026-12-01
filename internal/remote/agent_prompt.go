@@ -1,0 +1,129 @@
+package remote
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/mars-soft/obex/internal/engine"
+	"github.com/mars-soft/obex/internal/inventory"
+	"github.com/mars-soft/obex/internal/profile"
+)
+
+func BuildAgentPrompt(assets []inventory.Asset, prof profile.CryptoProfile, stateDir string) (string, string, int, error) {
+	plan := engine.BuildPlan(assets, prof, false)
+
+	var keys, code, settings []engine.PlanAction
+	for _, act := range plan.Actions {
+		switch act.Asset.Metadata["kind"] {
+		case "code":
+			code = append(code, act)
+		case "setting":
+			settings = append(settings, act)
+		default:
+			keys = append(keys, act)
+		}
+	}
+
+	sort.Slice(keys, func(i, j int) bool { return keys[i].Asset.Name < keys[j].Asset.Name })
+	sort.Slice(code, func(i, j int) bool { return code[i].Asset.Name < code[j].Asset.Name })
+	sort.Slice(settings, func(i, j int) bool { return settings[i].Asset.Name < settings[j].Asset.Name })
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Obex Crypto Migration Brief (%s)\n\n", prof.Name)
+	fmt.Fprintf(&b, "Target policy: `%s` (%s)\n", prof.Name, prof.Description)
+	fmt.Fprintf(&b, "Total items to migrate: %d (%d keys, %d code patterns, %d settings)\n\n", len(plan.Actions), len(keys), len(code), len(settings))
+
+	if len(keys) > 0 {
+		b.WriteString("## Keys to Rotate\n")
+		for _, act := range keys {
+			a := act.Asset
+			loc := a.Metadata["absPath"]
+			if loc == "" {
+				loc = a.Location
+			}
+			fmt.Fprintf(&b, "- **%s** (`%s` → `%s`) — %s\n", a.Name, a.CurrentAlg, act.TargetAlg, loc)
+			if p := a.Metadata["purpose"]; p != "" {
+				fmt.Fprintf(&b, "  - Details: %s\n", p)
+			}
+			if imp := a.Metadata["impact"]; imp != "" {
+				fmt.Fprintf(&b, "  - Action: %s\n", imp)
+			}
+		}
+		b.WriteString("\n")
+	}
+
+	if len(code) > 0 {
+		b.WriteString("## Source Code Patterns to Refactor\n")
+		for _, act := range code {
+			a := act.Asset
+			fmt.Fprintf(&b, "- **%s** (`%s` → `%s`)\n", a.Name, a.CurrentAlg, act.TargetAlg)
+			if p := a.Metadata["purpose"]; p != "" {
+				fmt.Fprintf(&b, "  - Goal: %s\n", p)
+			}
+			rawFiles := a.Metadata["absFiles"]
+			if rawFiles == "" {
+				rawFiles = a.Metadata["files"]
+			}
+			for _, f := range strings.Split(rawFiles, "\n") {
+				f = strings.TrimSpace(f)
+				if f != "" {
+					fmt.Fprintf(&b, "  - `%s`\n", f)
+				}
+			}
+		}
+		b.WriteString("\n")
+	}
+
+	if len(settings) > 0 {
+		b.WriteString("## Network & Platform Settings\n")
+		for _, act := range settings {
+			a := act.Asset
+			fmt.Fprintf(&b, "- **%s** (`%s` → `%s`) — %s\n", a.Name, a.CurrentAlg, act.TargetAlg, a.Metadata["impact"])
+		}
+		b.WriteString("\n")
+	}
+
+	if len(plan.Actions) == 0 {
+		b.WriteString("All discovered cryptographic assets comply with this policy.\n")
+	}
+
+	text := b.String()
+	briefPath := ""
+	if stateDir != "" {
+		briefPath = filepath.Join(stateDir, "migration-brief.md")
+		if err := os.WriteFile(briefPath, []byte(text), 0o600); err != nil {
+			briefPath = ""
+		}
+	}
+	return text, briefPath, len(plan.Actions), nil
+}
+
+func (s *Server) handleAgentPrompt(w http.ResponseWriter, r *http.Request, _ string, _ []byte) {
+	prof, err := profile.Resolve(s.currentProfile())
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	snap, err := s.store.LoadSnapshot()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	text, briefPath, count, err := BuildAgentPrompt(snap.Assets, prof, s.auth.StateDir())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	copied := CopyToHostClipboard(r.Context(), text)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"text":         text,
+		"path":         briefPath,
+		"count":        count,
+		"copiedToHost": copied,
+	})
+}

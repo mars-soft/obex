@@ -1,0 +1,26 @@
+[Unit]
+Description=Obex Crypto Agility Control Plane
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=obex
+Group=obex
+StateDirectory=obex
+Environment=OBEX_STATE_DIR=/var/lib/obex
+EnvironmentFile=-/etc/obex/obex.env
+ExecStart=/usr/local/bin/obex serve -local 127.0.0.1:8787 -remote ${OBEX_TAILNET_ADDR} -advertise ${OBEX_TAILNET_ADDR}
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/obex
+CapabilityBoundingSet=
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

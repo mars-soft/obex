@@ -1,0 +1,465 @@
+import LocalAuthentication
+import SwiftUI
+import UIKit
+
+struct ContentView: View {
+    @State private var pairURI = ""
+    @State private var pairingBusy = false
+    @State private var pairingError = ""
+    @State private var changingNode = false
+    @State private var node: PairedNode? = PairedNode.load()
+    @State private var client: ObexClient?
+    @State private var streamToken = UUID()
+
+    @State private var connState: ConnectionState = .idle
+    @State private var connError = ""
+    @State private var selectedProfile = "pq-hybrid-2026"
+    @State private var items: [InventoryItem] = []
+    @State private var peersCount = 1
+    @State private var auditVerified = true
+    @State private var whisperText = ""
+    @State private var runningJob = false
+    @State private var activeJobId = ""
+    @State private var playbookCount = 0
+    @State private var armedPlaybookCount = 0
+
+    @State private var activeSheet: ActiveSheet?
+    @State private var queuedSheet: ActiveSheet?
+    @State private var toastText = ""
+    @State private var toastSeq = 0
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            ObexTheme.bg.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                ObexTopBar(
+                    connState: connState,
+                    onTapStatus: { if node != nil { activeSheet = .nodeStatus } },
+                    onTapOverflow: { activeSheet = .overflow }
+                )
+
+                if node == nil || changingNode {
+                    ScrollView {
+                        PairScreenView(
+                            pairURI: $pairURI,
+                            rePairing: changingNode && node != nil,
+                            busy: pairingBusy,
+                            errorMessage: pairingError,
+                            onPair: { Task { await performPairing(pairURI) } },
+                            onCancel: { changingNode = false },
+                            onOpenBreakGlass: { activeSheet = .breakGlass }
+                        )
+                    }
+                } else {
+                    InventoryView(
+                        profileId: selectedProfile,
+                        items: items,
+                        whisperText: whisperText,
+                        runningJob: runningJob,
+                        playbookCount: playbookCount,
+                        armedPlaybookCount: armedPlaybookCount,
+                        onSwap: { ids, dryRun, forceAll in triggerSwap(ids: ids, dryRun: dryRun, forceAll: forceAll) },
+                        onCancelJob: { Task { await cancelActiveJob() } },
+                        onOpenBreakGlass: { activeSheet = .breakGlass },
+                        onCopyAgentBrief: { Task { await copyAgentBrief() } },
+                        onSelectItem: { activeSheet = .asset($0) }
+                    )
+                }
+            }
+
+            if !toastText.isEmpty {
+                Text(toastText)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(ObexTheme.ink)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(ObexTheme.sheetBg)
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(ObexTheme.hairline, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                    .padding(.bottom, 32)
+                    .transition(.opacity)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear { refreshVaultCounts() }
+        .onOpenURL { url in
+            handleDeepLink(url)
+        }
+        .task(id: "\(node?.deviceId ?? "none")-\(streamToken.uuidString)") {
+            guard let active = node else {
+                connState = .idle
+                return
+            }
+            connState = .connecting
+            let c = client ?? ObexClient(host: active.host, spkiPinHex: active.spkiPinHex)
+            client = c
+            Task { _ = await syncPlaybooksFromNode() }
+            await c.streamEvents(
+                deviceId: active.deviceId,
+                onEvent: { type, data in applyStreamEvent(type, data) },
+                onStatus: { live, msg in
+                    if live {
+                        connState = .live
+                        connError = ""
+                    } else {
+                        connState = msg.lowercased().contains("reconnect") ? .connecting : .error
+                        connError = msg
+                    }
+                }
+            )
+        }
+        .sheet(item: $activeSheet, onDismiss: {
+            if let next = queuedSheet {
+                queuedSheet = nil
+                activeSheet = next
+            }
+        }) { sheet in
+            sheetBody(sheet)
+        }
+    }
+
+    @ViewBuilder
+    private func sheetBody(_ sheet: ActiveSheet) -> some View {
+        switch sheet {
+        case .overflow:
+            OverflowMenuSheet(
+                activeProfile: selectedProfile,
+                isPaired: node != nil,
+                onBreakGlass: { queuedSheet = .breakGlass },
+                onVault: { queuedSheet = .vault },
+                onCopyAgentBrief: { Task { await copyAgentBrief() } },
+                onIncidentMode: { queuedSheet = .incidentMode },
+                onRescan: { Task { await rescanNode() } },
+                onNodeStatus: { queuedSheet = .nodeStatus },
+                onChangeNode: {
+                    pairURI = ""
+                    pairingError = ""
+                    changingNode = true
+                },
+                onUnpair: { Task { await unpairNode() } }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.hidden)
+
+        case .breakGlass:
+            BreakGlassSheet(
+                onApproveOnNode: { pbId, sha256 in
+                    guard let active = node, let c = client else { return (false, "node offline") }
+                    do {
+                        try await c.approvePlaybook(id: pbId, sha256: sha256, deviceId: active.deviceId)
+                        return (true, "approved")
+                    } catch {
+                        return (false, "host approve failed: \(error.localizedDescription)")
+                    }
+                },
+                onSyncFromNode: { await syncPlaybooksFromNode() },
+                onVaultChanged: { refreshVaultCounts() }
+            )
+            .presentationDragIndicator(.hidden)
+
+        case .vault:
+            VaultSheet { refreshVaultCounts() }
+                .presentationDragIndicator(.hidden)
+
+        case .incidentMode:
+            IncidentModeSheet(activeProfile: selectedProfile) { next in
+                Task { await selectProfile(next) }
+            }
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.hidden)
+
+        case .nodeStatus:
+            NodeStatusSheet(
+                rows: statusRows(),
+                onReconnect: { streamToken = UUID() },
+                onChangeNode: {
+                    pairURI = ""
+                    pairingError = ""
+                    changingNode = true
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.hidden)
+
+        case .asset(let item):
+            AssetSheetView(
+                item: item,
+                onRotate: { ids, dryRun, forceAll in triggerSwap(ids: ids, dryRun: dryRun, forceAll: forceAll) },
+                onCopyPath: { path in Task { await sendClipboard(path) } }
+            )
+            .presentationDragIndicator(.hidden)
+
+        case .confirmPair(let rawURI, let targetHost, let pinPrefix):
+            PairConfirmSheet(
+                currentHost: node?.host ?? "Current node",
+                currentPinPrefix: String((node?.spkiPinHex ?? "").prefix(12)),
+                targetHost: targetHost,
+                pinPrefix: pinPrefix
+            ) {
+                pairURI = rawURI
+                Task { await performPairing(rawURI) }
+            }
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.hidden)
+        }
+    }
+
+    private func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "obex" else { return }
+        let raw = url.absoluteString
+        guard let invite = try? PairingInvite.parse(raw) else {
+            showToast("Invalid pairing link")
+            return
+        }
+        if node == nil {
+            pairURI = raw
+            Task { await performPairing(raw) }
+            return
+        }
+        let confirm = ActiveSheet.confirmPair(
+            rawURI: raw,
+            targetHost: invite.host,
+            pinPrefix: String(invite.spkiPinHex.prefix(12))
+        )
+        if activeSheet != nil {
+            queuedSheet = confirm
+            activeSheet = nil
+        } else {
+            activeSheet = confirm
+        }
+    }
+
+    private func statusRows() -> [(String, String)] {
+        var rows: [(String, String)] = [
+            ("Status", connState.label),
+            ("Node", node?.host ?? "Not paired"),
+            ("Device ID", node?.deviceId ?? "—"),
+            ("Mode", ObexTheme.profileDisplayName(selectedProfile)),
+            ("Audit chain", auditVerified ? "Verified" : "Unverified"),
+            ("Peers", "\(peersCount)"),
+        ]
+        if !connError.isEmpty { rows.append(("Error", connError)) }
+        return rows
+    }
+
+    private func showToast(_ msg: String) {
+        toastSeq += 1
+        let seq = toastSeq
+        withAnimation(.easeInOut(duration: 0.15)) { toastText = msg }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if seq == toastSeq {
+                withAnimation(.easeInOut(duration: 0.2)) { toastText = "" }
+            }
+        }
+    }
+
+    private func applyStreamEvent(_ type: String, _ data: [String: Any]) {
+        if type == "peers" {
+            peersCount = data["peers"] as? Int ?? peersCount
+            return
+        }
+        if type == "state_sync" {
+            selectedProfile = data["selectedProfile"] as? String ?? selectedProfile
+            peersCount = data["peers"] as? Int ?? 1
+            auditVerified = data["auditVerified"] as? Bool ?? false
+            items = InventoryParser.parse(state: data)
+            if let job = data["activeJob"] as? [String: Any] {
+                applyJobUpdate(job)
+            } else if runningJob {
+                runningJob = false
+                activeJobId = ""
+            }
+        } else if type == "job_update" {
+            applyJobUpdate(data)
+        } else if type == "swap_phase" {
+            runningJob = true
+            if let jid = data["jobId"] as? String, !jid.isEmpty { activeJobId = jid }
+            let phase = (data["phase"] as? String ?? "").uppercased()
+            whisperText = "[\(phase)] \(data["assetName"] as? String ?? ""): \(data["beforeAlg"] as? String ?? "") → \(data["afterAlg"] as? String ?? "")"
+        } else if type == "swap_complete" {
+            runningJob = false
+            activeJobId = ""
+            let dry = data["dryRun"] as? Bool ?? false
+            whisperText = "\(dry ? "Dry run" : "Live swap"): \(data["succeeded"] as? Int ?? 0) swapped · \(data["skipped"] as? Int ?? 0) skipped · \(data["failed"] as? Int ?? 0) failed"
+        }
+    }
+
+    private func applyJobUpdate(_ data: [String: Any]) {
+        let status = (data["status"] as? String ?? "").lowercased()
+        let jid = data["id"] as? String ?? ""
+        if let msg = data["currentMessage"] as? String, !msg.isEmpty {
+            whisperText = msg
+        }
+        if status == "completed" || status == "cancelled" {
+            runningJob = false
+            activeJobId = ""
+        } else if !jid.isEmpty {
+            activeJobId = jid
+            runningJob = true
+        }
+    }
+
+    private func performPairing(_ raw: String) async {
+        pairingBusy = true
+        pairingError = ""
+        defer { pairingBusy = false }
+        do {
+            let invite = try PairingInvite.parse(raw)
+            let devId = PairedNode.stableDeviceId()
+            let newClient = ObexClient(host: invite.host, spkiPinHex: invite.spkiPinHex)
+            _ = try await newClient.completePairing(token: invite.token, deviceId: devId, deviceName: UIDevice.current.name)
+            let paired = PairedNode(host: invite.host, spkiPinHex: invite.spkiPinHex, deviceId: devId)
+            paired.save()
+            client?.close()
+            client = newClient
+            node = paired
+            changingNode = false
+            streamToken = UUID()
+            showToast("Paired \(invite.host)")
+        } catch {
+            pairingError = error.localizedDescription
+        }
+    }
+
+    private func selectProfile(_ next: String) async {
+        guard let active = node, let c = client else { return }
+        let prev = selectedProfile
+        selectedProfile = next
+        do {
+            _ = try await c.signedPost(action: "profile_select", path: "/api/v1/profile/select", jsonObject: ["profile": next], deviceId: active.deviceId)
+            showToast("Mode: \(ObexTheme.profileDisplayName(next))")
+        } catch {
+            selectedProfile = prev
+            showToast("Mode switch failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func triggerSwap(ids: [String], dryRun: Bool, forceAll: Bool) {
+        if dryRun {
+            Task { await runSwap(ids: ids, dryRun: true, forceAll: forceAll) }
+            return
+        }
+        Task {
+            do {
+                _ = try await VaultStore.shared.authenticate(reason: "Authorize live Obex rotation (\(ids.count) item(s))")
+                await runSwap(ids: ids, dryRun: false, forceAll: forceAll)
+            } catch {
+                showToast(error.localizedDescription)
+            }
+        }
+    }
+
+    private func runSwap(ids: [String], dryRun: Bool, forceAll: Bool) async {
+        guard let active = node, let c = client else { return }
+        do {
+            let res = try await c.signedPost(
+                action: "swap",
+                path: "/api/v1/swap",
+                jsonObject: ["profile": selectedProfile, "dryRun": dryRun, "forceAll": forceAll, "async": true, "assetIds": ids],
+                deviceId: active.deviceId
+            )
+            if let jid = (res["id"] as? String) ?? (res["jobId"] as? String), !jid.isEmpty {
+                activeJobId = jid
+                runningJob = true
+            }
+            showToast(dryRun ? "Dry run started" : "Rotation started")
+        } catch {
+            showToast("Swap failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func cancelActiveJob() async {
+        guard let active = node, let c = client, !activeJobId.isEmpty else { return }
+        do {
+            try await c.cancelJob(jobId: activeJobId, deviceId: active.deviceId)
+            runningJob = false
+            activeJobId = ""
+            showToast("Rotation cancelled")
+        } catch {
+            showToast("Cancel failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func sendClipboard(_ text: String) async {
+        if let active = node, let c = client,
+           let copied = try? await c.sendClipboard(text: text, deviceId: active.deviceId), copied {
+            showToast("Copied to node clipboard")
+            return
+        }
+        UIPasteboard.general.string = text
+        showToast("Copied to clipboard")
+    }
+
+    private func copyAgentBrief() async {
+        guard let active = node, let c = client else { return }
+        showToast("Building agent brief…")
+        do {
+            let (text, copied) = try await c.buildAgentBrief(deviceId: active.deviceId)
+            if copied {
+                showToast("Agent brief copied to node")
+            } else {
+                UIPasteboard.general.string = text
+                showToast("Agent brief copied")
+            }
+        } catch {
+            showToast("Failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func rescanNode() async {
+        guard let active = node, let c = client else { return }
+        showToast("Scanning keys & repos…")
+        do {
+            let total = try await c.rescanNode(deviceId: active.deviceId)
+            showToast("Found \(total) crypto items")
+        } catch {
+            showToast("Scan failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func unpairNode() async {
+        let oldNode = node
+        let oldClient = client
+        var revokeFailed = false
+        if let oldNode, let oldClient {
+            do {
+                try await oldClient.revokeDevice(deviceId: oldNode.deviceId)
+            } catch {
+                revokeFailed = true
+            }
+        }
+        oldClient?.close()
+        client = nil
+        node = nil
+        items = []
+        changingNode = false
+        connState = .idle
+        connError = ""
+        runningJob = false
+        activeJobId = ""
+        whisperText = ""
+        selectedProfile = "pq-hybrid-2026"
+        PairedNode.clear()
+        showToast(revokeFailed ? "Unpaired locally — node revoke failed" : "Node unpaired")
+    }
+
+    private func syncPlaybooksFromNode() async -> Bool {
+        guard let active = node, let c = client else { return false }
+        do {
+            let list = try await c.fetchPlaybooks(deviceId: active.deviceId)
+            VaultStore.shared.cacheSyncedPlaybooks(rawArrayJSON: list)
+            refreshVaultCounts()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func refreshVaultCounts() {
+        let counts = VaultStore.shared.playbookSummaryCounts()
+        playbookCount = counts.total
+        armedPlaybookCount = counts.armed
+    }
+}

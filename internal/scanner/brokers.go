@@ -1,0 +1,205 @@
+package scanner
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mars-soft/obex/internal/inventory"
+)
+
+func discoverVaultsAndBrokers(ctx context.Context, now time.Time) ([]inventory.Asset, int) {
+	probes := []func(context.Context, time.Time) []inventory.Asset{
+		probeGitHub,
+		probeCloudflare,
+		probeHetzner,
+		probeGCloud,
+		probeDopplerCryptoKeys,
+		probeOnePasswordCryptoKeys,
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var out []inventory.Asset
+	brokers := 0
+	for _, fn := range probes {
+		wg.Add(1)
+		go func(p func(context.Context, time.Time) []inventory.Asset) {
+			defer wg.Done()
+			items := p(ctx, now)
+			if len(items) > 0 {
+				mu.Lock()
+				out = append(out, items...)
+				brokers++
+				mu.Unlock()
+			}
+		}(fn)
+	}
+	wg.Wait()
+	return out, brokers
+}
+
+func runProbeCmd(ctx context.Context, timeout time.Duration, extraEnv []string, name string, args ...string) ([]byte, error) {
+	if _, err := exec.LookPath(name); err != nil {
+		return nil, err
+	}
+	tctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(tctx, name, args...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
+	return cmd.Output()
+}
+
+func probeGitHub(ctx context.Context, now time.Time) []inventory.Asset {
+	raw, err := runProbeCmd(ctx, 3*time.Second, nil, "gh", "ssh-key", "list")
+	if err != nil {
+		return nil
+	}
+	return ParseGitHubSSHKeys(string(raw), now)
+}
+
+func ParseGitHubSSHKeys(raw string, now time.Time) []inventory.Asset {
+	var out []inventory.Asset
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) < 2 {
+			continue
+		}
+		title := strings.TrimSpace(parts[0])
+		keyBlob := strings.TrimSpace(parts[1])
+		id := ""
+		if len(parts) >= 4 {
+			id = strings.TrimSpace(parts[3])
+		}
+		alg := sshKeyAlgFromBlob(keyBlob)
+		label := "SSH key · " + title
+		out = append(out, inventory.Asset{
+			ID:         assetID("gh-ssh-key", title+"-"+id),
+			Name:       label,
+			Scope:      "broker:github",
+			Location:   "github://ssh-keys/" + title,
+			Slot:       "sign.ssh",
+			CurrentAlg: alg,
+			Readiness:  inventory.ReadinessAPIRotate,
+			Connector:  "github",
+			Metadata: map[string]string{
+				"githubKeyId": id,
+				"title":       title,
+				"source":      "gh-cli",
+				"kind":        "key",
+				"issuer":      "GitHub",
+				"rotation":    "auto",
+				"label":       label,
+				"purpose":     "SSH key authenticating Git push & pull to GitHub",
+				"usedBy":      "GitHub",
+				"impact":      "Adds replacement Ed25519 key to GitHub before removing old key.",
+				"tags":        "broker:github,ssh,outgoing",
+			},
+			LastScannedAt: now,
+		})
+	}
+	return out
+}
+
+func sshKeyAlgFromBlob(blob string) string {
+	switch {
+	case strings.HasPrefix(blob, "ssh-rsa"):
+		return "RSA-2048"
+	case strings.HasPrefix(blob, "ssh-ed25519"), strings.HasPrefix(blob, "sk-ssh-ed25519"):
+		return "ssh-ed25519"
+	case strings.HasPrefix(blob, "ecdsa-sha2-nistp256"):
+		return "ECDSA-P256"
+	default:
+		return "ssh-ed25519"
+	}
+}
+
+func probeCloudflare(ctx context.Context, now time.Time) []inventory.Asset {
+	token := os.Getenv("CLOUDFLARE_API_TOKEN")
+	if token == "" {
+		return nil
+	}
+	tctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(tctx, http.MethodGet, "https://api.cloudflare.com/client/v4/zones?per_page=50", nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil || resp.StatusCode >= 300 {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		return nil
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Result []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"result"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&body) != nil {
+		return nil
+	}
+	var out []inventory.Asset
+	for _, z := range body.Result {
+		label := "Cloudflare TLS · " + z.Name
+		out = append(out, inventory.Asset{
+			ID: assetID("cf-zone", z.ID), Name: label, Scope: "broker:cloudflare", Location: "cloudflare://zones/" + z.Name,
+			Slot: "kex.tls", CurrentAlg: "X25519", Readiness: inventory.ReadinessAPIRotate, Connector: "cloudflare",
+			Metadata: map[string]string{
+				"zoneId": z.ID, "zoneName": z.Name, "source": "cloudflare-api", "label": label,
+				"kind": "setting", "issuer": "Cloudflare", "rotation": "auto",
+				"purpose": "Edge TLS 1.3 and post-quantum key exchange policy for " + z.Name, "usedBy": z.Name,
+				"impact": "Enforces TLS 1.3 minimum on Cloudflare edge; legacy TLS 1.2 clients blocked.",
+				"tags":   "broker:cloudflare,tls",
+			},
+			LastScannedAt: now,
+		})
+	}
+	return out
+}
+
+func probeFly(ctx context.Context, now time.Time) []inventory.Asset {
+	raw, err := runProbeCmd(ctx, 3*time.Second, nil, "flyctl", "apps", "list", "--json")
+	if err != nil {
+		return nil
+	}
+	var apps []struct {
+		Name   string `json:"Name"`
+		Status string `json:"Status"`
+	}
+	if json.Unmarshal(raw, &apps) != nil {
+		return nil
+	}
+	var out []inventory.Asset
+	for _, a := range apps {
+		if a.Name == "" {
+			continue
+		}
+		label := "Fly.io app secrets · " + a.Name
+		out = append(out, inventory.Asset{
+			ID: assetID("fly-cli-app", a.Name), Name: label, Scope: "broker:fly", Location: "fly://" + a.Name,
+			Slot: "mac", CurrentAlg: "HS256", Readiness: inventory.ReadinessAPIRotate, Connector: "fly",
+			Metadata: map[string]string{
+				"flyApp": a.Name, "status": a.Status, "source": "flyctl", "label": label,
+				"purpose": "Runtime environment secrets for Fly app " + a.Name, "usedBy": "Fly.io app " + a.Name,
+				"impact": "Stages new secret slot before deploy; zero downtime",
+				"tags":   "broker:fly,project:" + strings.ToLower(a.Name) + ",secret",
+			},
+			LastScannedAt: now,
+		})
+	}
+	return out
+}

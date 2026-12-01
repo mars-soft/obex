@@ -1,0 +1,50 @@
+---
+name: obex-break-glass
+description: Deterministically scaffold, fill in the blanks, validate, and stage phone-native break-glass rotation playbooks in Obex using `obex mcp` or `obex playbook`. Use whenever setting up emergency containment or key/secret rotation for stolen devices, breached VPSes, leaked secrets, offboarding, or crypto breaks.
+---
+
+# Obex Break-Glass Playbook Authoring Skill
+
+Obex handles the deterministic work in code (scanning repos for `.env.example`, Zod/Pydantic/Go env schemas, `fly.toml`/`vercel.json`, Doppler dual/versioned pairs, Tailscale device IDs, Hetzner server IDs, and GitHub key IDs). **Your job as an agent is simply to run the scaffolder, fill in the exact remaining blanks using the repo code snippets Obex hands you, and pass machine validation.**
+
+## Hard Rules (Enforced by Code)
+
+1. **NEVER read or embed secret values.** `obex_save_playbook` rejects secret patterns (`AKIA...`, `ghp_...`, `dp.st....`, `tskey-...`, `sk_live_...`, PEM blocks).
+2. **NEVER leave placeholder values** (`REPLACE_*`, `TODO_*`, `CHANGEME`, `<ID>`). `obex_validate_playbook` rejects them.
+3. **NEVER self-approve playbooks.** Saved playbooks start as `DRAFT`, `obex_save_playbook` refuses to overwrite already-armed playbooks, and `obex playbook approve` requires an interactive TTY (or biometric pinning directly on the user's phone, which stores its own SHA-256 trust root independent of the host). Always give the user the exact approval command or instruct them to tap **Approve & pin on phone**.
+4. **NEVER revoke a token before steps that still use the same `credentialRef`.** Keep downstream app/DB steps early (`order 10–35`), infra/restarts mid (`order 40–75`), and Tailscale/GitHub/admin token kills last (`order 80–95`).
+
+## Exact 3-Step "Fill in the Blanks" Workflow
+
+### Step 1 — Run the deterministic scaffolder FIRST (do NOT write playbooks from scratch)
+Call **`obex_scaffold_playbooks`** with `{"writeDrafts": true}` (or CLI `obex playbook scaffold --write --json`).
+
+This single call automatically:
+- Generates and saves validated draft playbooks for every Doppler dual-key pair (`_PREVIOUS`), Doppler versioned encryption quad (`_KEY_VERSION` + `_PREVIOUS`), Tailscale node (including `Self`), Hetzner VPS, GitHub SSH key, and vendor-portal-only key (Apple `.p8`, Google Play keystore).
+- Checks every generated playbook against the repository's env schemas (`.env.example`, Zod/Pydantic/Go config, `fly.toml`, `vercel.json`).
+- Returns **`fillInTheBlanks`** packets for the remaining targets — each packet includes:
+  - `repoSnippets`: the exact config/schema/deploy code lines from the repo (no `.env` values)
+  - `templateToFill`: a pre-built JSON template
+  - `blanksToFill`: the exact fields you need to fill
+
+### Step 2 — Fill ONLY the blanks for each `fillInTheBlanks` packet
+For each item in `fillInTheBlanks`:
+1. Read `repoSnippets` (or call `obex_get_repo_context` with `symbol` if you need extra context for another env var).
+2. Check two questions directly from `repoSnippets`:
+   - **Versioning:** Does the code pair this secret with a `*_KEY_VERSION` / `*_VERSION` var (and what regex/max-length does it enforce)? If yes, use `doppler-versioned-key-pair` with `generate.kind = "version-tag"`, `bytes = 4`, `encoding = "hex"`, `prefix = "v-"` (10 lowercase chars).
+   - **Platform reload / IDs:** Look up any missing non-secret IDs via read-only CLI (`gcloud iam service-accounts list`, `fly machines list`, `wrangler ...`) and replace every `REPLACE_*` value in `templateToFill`.
+3. Call **`obex_validate_playbook`**. If it returns `errors`, fix every error until `valid: true`:
+   - `secret X is version-tagged with ...` -> Switch to `doppler-versioned-key-pair` and include both version vars.
+   - `secret X has companion X_PREVIOUS` -> Shift old value to `X_PREVIOUS` before overwriting `X`.
+   - `version generator step outputs N chars, exceeding max length` -> Use `"kind": "version-tag", "bytes": 4, "prefix": "v-"`.
+   - `unresolved placeholder "REPLACE_..."` -> Replace with real resource ID.
+   - `host "..." is not in allowlist` -> Call `obex_list_providers` to check exact `allowedHosts` (`api.machines.dev`, `**.amazonaws.com`, `console.neon.tech`, etc.).
+   - For **AWS SigV4** steps (`action: "aws.sigv4"`): keep `dryRunUrl` on the **same `awsService`** as `url` (e.g. `iam.amazonaws.com/?Action=ListAccessKeys...` for `iam`), and extract XML fields with `xml:<Tag>`.
+4. Call **`obex_save_playbook`** to save the validated draft.
+
+### Step 3 — Audit coverage and hand off to the user
+Call **`obex_audit_coverage`** (or CLI `obex playbook audit`). Confirm there are zero hard validation errors, then present the user with:
+1. Summary of all scaffolded + filled draft playbooks (`id`, `scenario`, `steps`, `sha256`).
+2. Any **warnings** reported by `obex_audit_coverage` (for example, encryption secrets without a version var, or Doppler secrets that require a Fly/Vercel restart step).
+3. Exact `credentialRef` tokens to add in **Obex Mobile -> Phone Token Vault** (with least-privilege scopes from `obex_list_providers`).
+4. Approval commands (`obex playbook approve <id>`) or instruction to tap **Approve SHA-256 hash** and **Test preflight (dry run)** on the phone.

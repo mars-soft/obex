@@ -1,0 +1,16 @@
+{
+  "name": "@mars-soft/keyring",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./keyring.mjs",
+  "types": "./keyring.d.ts",
+  "exports": {
+    ".": {
+      "types": "./keyring.d.ts",
+      "import": "./keyring.mjs"
+    }
+  },
+  "scripts": {
+    "test": "node --test keyring.test.mjs"
+  }
+}

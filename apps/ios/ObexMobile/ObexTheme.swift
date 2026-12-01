@@ -1,0 +1,205 @@
+import SwiftUI
+
+enum ObexTheme {
+    static let bg = Color(red: 6 / 255, green: 7 / 255, blue: 13 / 255)
+    static let sheetBg = Color(red: 14 / 255, green: 16 / 255, blue: 25 / 255)
+    static let surfaceMuted = Color(red: 22 / 255, green: 25 / 255, blue: 38 / 255)
+    static let ink = Color(red: 244 / 255, green: 239 / 255, blue: 233 / 255)
+    static let inkDark = Color(red: 6 / 255, green: 7 / 255, blue: 13 / 255)
+    static let inkDim = Color(red: 164 / 255, green: 168 / 255, blue: 188 / 255)
+    static let inkMute = Color(red: 142 / 255, green: 147 / 255, blue: 168 / 255)
+    static let inkFaint = Color(red: 84 / 255, green: 89 / 255, blue: 110 / 255)
+    static let hairline = Color(red: 244 / 255, green: 239 / 255, blue: 233 / 255).opacity(0.10)
+    static let ember = Color(red: 230 / 255, green: 58 / 255, blue: 46 / 255)
+    static let live = Color(red: 52 / 255, green: 211 / 255, blue: 153 / 255)
+    static let warn = Color(red: 224 / 255, green: 173 / 255, blue: 72 / 255)
+
+    static func formatAlg(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "ssh-rsa": return "RSA"
+        case "rsa-2048": return "RSA-2048"
+        case "rsa-4096": return "RSA-4096"
+        case "ssh-ed25519", "eddsa", "ed25519": return "Ed25519"
+        case "ecdsa-p256", "es256": return "ECDSA"
+        case "wireguard": return "WireGuard"
+        case "wireguard-psk256": return "WG-PSK"
+        case "aes-256-gcm": return "AES-GCM"
+        case "aes-256-cbc": return "AES-CBC"
+        case "xchacha20-poly1305": return "XChaCha20"
+        case "hs256": return "HMAC-256"
+        case "rs256": return "RS256"
+        case "x25519": return "X25519"
+        case "x25519mlkem768": return "PQ-Hybrid"
+        case "fernet": return "Fernet"
+        default: return raw
+        }
+    }
+
+    static func profileDisplayName(_ id: String) -> String {
+        switch id {
+        case "pq-hybrid-2026": return "Standard"
+        case "rsa-evict-2026": return "RSA compromised"
+        case "symmetric-lockdown": return "All public-key compromised"
+        default: return id
+        }
+    }
+
+    static func profileRuleHint(_ id: String) -> String {
+        switch id {
+        case "pq-hybrid-2026": return "Normal mode · upgrades old keys to quantum-safe defaults"
+        case "rsa-evict-2026": return "Emergency · replaces every RSA key right now"
+        case "symmetric-lockdown": return "Max emergency · replaces all public keys with symmetric secrets"
+        default: return ""
+        }
+    }
+}
+
+struct ObexDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(ObexTheme.hairline)
+            .frame(height: 1)
+    }
+}
+
+struct ObexCTAButton: View {
+    let title: String
+    let fill: Color
+    let foreground: Color
+    var disabled: Bool = false
+    var minHeight: CGFloat = 50
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 15, weight: .medium))
+                .tracking(0.2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .foregroundStyle(disabled ? ObexTheme.inkMute : foreground)
+                .frame(maxWidth: .infinity, minHeight: minHeight)
+                .padding(.horizontal, 14)
+                .background(disabled ? ObexTheme.surfaceMuted : fill)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+}
+
+struct ObexMonoField: View {
+    let placeholder: String
+    @Binding var text: String
+    var secret: Bool = false
+
+    var body: some View {
+        Group {
+            if secret {
+                SecureField(placeholder, text: $text, prompt: Text(placeholder).foregroundColor(ObexTheme.inkMute))
+                    .textContentType(.oneTimeCode)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } else {
+                TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundColor(ObexTheme.inkMute))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+        }
+        .font(.system(size: 14, design: .monospaced))
+        .foregroundStyle(ObexTheme.ink)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 12)
+        .background(ObexTheme.surfaceMuted)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+struct ObexSheetContainer<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(ObexTheme.inkFaint.opacity(0.6))
+                .frame(width: 36, height: 4)
+                .padding(.top, 10)
+                .padding(.bottom, 10)
+            content()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(ObexTheme.sheetBg.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+}
+
+enum ConnectionState {
+    case idle
+    case connecting
+    case live
+    case error
+
+    var dotColor: Color {
+        switch self {
+        case .live: return ObexTheme.live
+        case .connecting: return ObexTheme.warn
+        case .error: return ObexTheme.ember
+        case .idle: return ObexTheme.inkFaint
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .live: return "Connected"
+        case .connecting: return "Connecting…"
+        case .error: return "Disconnected"
+        case .idle: return "Idle"
+        }
+    }
+}
+
+struct ObexTopBar: View {
+    let connState: ConnectionState
+    let onTapStatus: () -> Void
+    let onTapOverflow: () -> Void
+
+    var body: some View {
+        ZStack {
+            HStack {
+                Button(action: onTapStatus) {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(connState.dotColor)
+                            .frame(width: 8, height: 8)
+                        Text("obex")
+                            .font(.system(size: 18, weight: .medium))
+                            .tracking(0.6)
+                            .foregroundStyle(ObexTheme.ink)
+                    }
+                    .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button(action: onTapOverflow) {
+                    Text("•••")
+                        .font(.system(size: 18))
+                        .foregroundStyle(ObexTheme.inkDim)
+                        .frame(minWidth: 48, minHeight: 44)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Image("mars_mark")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 46, height: 33)
+                .accessibilityLabel("MARS Software")
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .background(ObexTheme.bg)
+    }
+}

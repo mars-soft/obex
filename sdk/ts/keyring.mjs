@@ -1,0 +1,191 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  sign as cryptoSign,
+  timingSafeEqual,
+  verify as cryptoVerify,
+} from "node:crypto";
+
+const ENVELOPE_VER = "v1";
+const GCM_NONCE_BYTES = 12;
+const GCM_TAG_BYTES = 16;
+
+export function generateAEADKey(alg = "aes-256-gcm") {
+  if (alg !== "aes-256-gcm") {
+    throw new Error(`obex: unsupported algorithm: ${alg}`);
+  }
+  return { alg, key: randomBytes(32).toString("base64url") };
+}
+
+export function generateSigningKey(alg = "EdDSA") {
+  if (alg === "HS256") {
+    return { alg, secret: randomBytes(32).toString("base64url") };
+  }
+  if (alg === "EdDSA") {
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    return {
+      alg,
+      privatePem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+      publicPem: publicKey.export({ type: "spki", format: "pem" }).toString(),
+    };
+  }
+  if (alg === "ES256") {
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    return {
+      alg,
+      privatePem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+      publicPem: publicKey.export({ type: "spki", format: "pem" }).toString(),
+    };
+  }
+  throw new Error(`obex: unsupported signing algorithm: ${alg}`);
+}
+
+export class AEADKeyring {
+  constructor(spec) {
+    this.active = spec.active;
+    this.allowedAlgs = spec.allowedAlgs ?? ["aes-256-gcm"];
+    this.keys = { ...spec.keys };
+    if (!this.active || !this.keys[this.active]) {
+      throw new Error("obex: keyring missing active key");
+    }
+  }
+
+  static fromJSON(raw) {
+    return new AEADKeyring(typeof raw === "string" ? JSON.parse(raw) : raw);
+  }
+
+  seal(plaintext, aad = "") {
+    const entry = this.keys[this.active];
+    if (!entry) throw new Error(`obex: unknown key id: ${this.active}`);
+    if (!this.allowedAlgs.includes(entry.alg)) {
+      throw new Error(`obex: algorithm disallowed by policy: ${entry.alg}`);
+    }
+    const rawKey = Buffer.from(entry.key, "base64url");
+    if (rawKey.length !== 32) throw new Error("obex: invalid 32-byte key");
+    const nonce = randomBytes(GCM_NONCE_BYTES);
+    const cipher = createCipheriv("aes-256-gcm", rawKey, nonce);
+    if (aad) cipher.setAAD(Buffer.isBuffer(aad) ? aad : Buffer.from(aad, "utf8"));
+    const ptBuf = Buffer.isBuffer(plaintext) ? plaintext : Buffer.from(plaintext, "utf8");
+    const ct = Buffer.concat([cipher.update(ptBuf), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return [
+      ENVELOPE_VER,
+      entry.alg,
+      this.active,
+      nonce.toString("base64url"),
+      ct.toString("base64url"),
+      tag.toString("base64url"),
+    ].join(":");
+  }
+
+  open(envelope, aad = "") {
+    const parts = envelope.split(":");
+    if (parts.length !== 6 || parts[0] !== ENVELOPE_VER) {
+      throw new Error("obex: invalid aead envelope");
+    }
+    const [, alg, kid, nonceB64, ctB64, tagB64] = parts;
+    if (!this.allowedAlgs.includes(alg)) {
+      throw new Error(`obex: algorithm disallowed by policy: ${alg}`);
+    }
+    const entry = this.keys[kid];
+    if (!entry) throw new Error(`obex: unknown key id: ${kid}`);
+    if (entry.alg !== alg) throw new Error("obex: envelope algorithm mismatch");
+
+    const rawKey = Buffer.from(entry.key, "base64url");
+    const nonce = Buffer.from(nonceB64, "base64url");
+    const ct = Buffer.from(ctB64, "base64url");
+    const tag = Buffer.from(tagB64, "base64url");
+    if (nonce.length !== GCM_NONCE_BYTES || tag.length !== GCM_TAG_BYTES) {
+      throw new Error("obex: malformed nonce or tag");
+    }
+    const decipher = createDecipheriv("aes-256-gcm", rawKey, nonce);
+    if (aad) decipher.setAAD(Buffer.isBuffer(aad) ? aad : Buffer.from(aad, "utf8"));
+    decipher.setAuthTag(tag);
+    const plaintext = Buffer.concat([decipher.update(ct), decipher.final()]);
+    return { plaintext, keyId: kid, alg };
+  }
+}
+
+export class SigningKeyring {
+  constructor(spec) {
+    this.active = spec.active;
+    this.allowedAlgs = spec.allowedAlgs ?? ["HS256", "EdDSA", "ES256"];
+    this.keys = { ...spec.keys };
+    if (!this.active || !this.keys[this.active]) {
+      throw new Error("obex: signing keyring missing active key");
+    }
+  }
+
+  static fromJSON(raw) {
+    return new SigningKeyring(typeof raw === "string" ? JSON.parse(raw) : raw);
+  }
+
+  sign(payload) {
+    const entry = this.keys[this.active];
+    if (!entry) throw new Error(`obex: unknown key id: ${this.active}`);
+    if (!this.allowedAlgs.includes(entry.alg)) {
+      throw new Error(`obex: algorithm disallowed by policy: ${entry.alg}`);
+    }
+    const hdr = Buffer.from(JSON.stringify({ alg: entry.alg, kid: this.active, typ: "obex+tok" })).toString("base64url");
+    const body = (Buffer.isBuffer(payload) ? payload : Buffer.from(payload, "utf8")).toString("base64url");
+    const input = Buffer.from(`${hdr}.${body}`, "utf8");
+    const sig = signEntry(entry, input);
+    return `${hdr}.${body}.${sig.toString("base64url")}`;
+  }
+
+  verify(token) {
+    const parts = token.split(".");
+    if (parts.length !== 3) throw new Error("obex: invalid signed token");
+    const hdr = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    if (!this.allowedAlgs.includes(hdr.alg)) {
+      throw new Error(`obex: algorithm disallowed by policy: ${hdr.alg}`);
+    }
+    const entry = this.keys[hdr.kid];
+    if (!entry) throw new Error(`obex: unknown key id: ${hdr.kid}`);
+    if (entry.alg !== hdr.alg) throw new Error("obex: algorithm mismatch");
+
+    const input = Buffer.from(`${parts[0]}.${parts[1]}`, "utf8");
+    const sig = Buffer.from(parts[2], "base64url");
+    if (!verifyEntry(entry, input, sig)) {
+      throw new Error("obex: invalid signature");
+    }
+    return {
+      payload: Buffer.from(parts[1], "base64url"),
+      keyId: hdr.kid,
+      alg: hdr.alg,
+    };
+  }
+}
+
+function signEntry(entry, msg) {
+  if (entry.alg === "HS256") {
+    const key = Buffer.from(entry.secret, "base64url");
+    return createHmac("sha256", key).update(msg).digest();
+  }
+  if (entry.alg === "EdDSA") {
+    return cryptoSign(null, msg, createPrivateKey(entry.privatePem));
+  }
+  if (entry.alg === "ES256") {
+    return cryptoSign("sha256", msg, { key: createPrivateKey(entry.privatePem), dsaEncoding: "ieee-p1363" });
+  }
+  throw new Error(`obex: unsupported signing algorithm: ${entry.alg}`);
+}
+
+function verifyEntry(entry, msg, sig) {
+  if (entry.alg === "HS256") {
+    const expected = signEntry(entry, msg);
+    return expected.length === sig.length && timingSafeEqual(expected, sig);
+  }
+  if (entry.alg === "EdDSA") {
+    return cryptoVerify(null, msg, createPublicKey(entry.publicPem), sig);
+  }
+  if (entry.alg === "ES256") {
+    return cryptoVerify("sha256", msg, { key: createPublicKey(entry.publicPem), dsaEncoding: "ieee-p1363" }, sig);
+  }
+  throw new Error(`obex: unsupported signing algorithm: ${entry.alg}`);
+}

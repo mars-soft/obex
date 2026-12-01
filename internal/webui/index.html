@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>obex</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="live-dot"></span>
+        <h1>obex</h1>
+      </div>
+      <img class="brand-mark" src="/mars-mark.png" alt="MARS Software" width="44" height="31" />
+      <nav class="top-actions">
+        <button class="text-btn" id="btn-scan">Discover</button>
+        <button class="text-btn" id="btn-sim">Dry run</button>
+        <button class="text-btn" id="btn-pair">Pair</button>
+      </nav>
+    </header>
+
+    <section class="pair-band hidden" id="pair-drawer">
+      <div class="pair-head">
+        <span class="pair-label">Pair phone</span>
+        <div class="pair-meta">
+          <span class="mono" id="pair-countdown">05:00</span>
+          <button class="text-btn" id="btn-pair-copy">Copy</button>
+          <button class="text-btn" id="btn-pair-close">Close</button>
+        </div>
+      </div>
+      <code id="pair-uri"></code>
+    </section>
+
+    <section class="hero">
+      <div class="hero-num" id="hero-num">—</div>
+      <div class="hero-cap" id="hero-cap">connecting</div>
+      <div class="hair-progress"><div class="hair-fill" id="progress-fill"></div></div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab" data-profile="pq-hybrid-2026">PQ Hybrid</button>
+        <button class="tab" data-profile="rsa-evict-2026">Evict RSA</button>
+        <button class="tab" data-profile="symmetric-lockdown">Lockdown</button>
+      </div>
+
+      <button class="cta" id="btn-swap">Rotate</button>
+
+      <div class="confirm hidden" id="confirm-bar">
+        <span id="confirm-text">Rotate now?</span>
+        <div class="confirm-btns">
+          <button class="text-btn" id="btn-confirm-cancel">Cancel</button>
+          <button class="cta-sm" id="btn-confirm-go">Confirm</button>
+        </div>
+      </div>
+
+      <div class="whisper" id="live-feed"></div>
+    </section>
+
+    <section class="pair-band hidden" id="auth-drawer">
+      <div class="pair-head">
+        <span class="pair-label" id="auth-title">Sign in</span>
+        <div class="pair-meta">
+          <a class="text-btn" id="auth-link" target="_blank" rel="noopener">Open provider</a>
+          <button class="text-btn" id="btn-auth-skip">Skip</button>
+          <button class="text-btn ember" id="btn-auth-cancel">Cancel job</button>
+        </div>
+      </div>
+      <div class="dim" id="auth-desc" style="font-size:13px"></div>
+      <div class="pair-head" style="gap:10px">
+        <input id="auth-token" type="password" placeholder="Paste API token" style="flex:1;background:transparent;border:none;border-bottom:1px solid var(--hairline);color:var(--ink);padding:8px 0;font:inherit" />
+        <button class="cta-sm" id="btn-auth-submit">Save &amp; retry</button>
+      </div>
+    </section>
+
+    <section class="sel-bar hidden" id="sel-bar">
+      <span class="mono" id="sel-count">0 selected</span>
+      <div class="sel-actions">
+        <button class="text-btn" id="btn-sel-clear">Clear</button>
+        <button class="text-btn" id="btn-sel-dry">Dry run</button>
+        <button class="cta-sm" id="btn-sel-go">Rotate</button>
+      </div>
+    </section>
+
+    <section class="disclosures" id="disclosures">
+      <details class="bucket hidden" id="bucket-report">
+        <summary><span>Last run</span><span class="count dim" id="report-state">—</span></summary>
+        <div class="bucket-list" id="report-list"></div>
+      </details>
+      <details class="bucket" id="bucket-ready">
+        <summary><span>Ready</span><span class="count ember" id="count-ready">0</span></summary>
+        <div class="bucket-list" id="list-ready"></div>
+      </details>
+      <details class="bucket" id="bucket-manual">
+        <summary><span>Manual</span><span class="count warn" id="count-manual">0</span></summary>
+        <div class="bucket-list" id="list-manual"></div>
+      </details>
+      <details class="bucket" id="bucket-compliant">
+        <summary><span>Compliant</span><span class="count live" id="count-compliant">0</span></summary>
+        <div class="bucket-list" id="list-compliant"></div>
+      </details>
+      <details class="bucket" id="bucket-audit">
+        <summary><span>Audit</span><span class="count dim" id="audit-state">verified</span></summary>
+        <div class="bucket-list" id="audit-list"></div>
+      </details>
+    </section>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

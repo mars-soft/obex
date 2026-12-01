@@ -1,0 +1,10 @@
+{
+  "exceptions": [
+    {
+      "classId": "private-repos",
+      "file": "README.md",
+      "reason": "Public company website URL for commercial licensing contact",
+      "issue": "#22"
+    }
+  ]
+}

@@ -1,0 +1,158 @@
+package dev.obex.mobile
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+
+object ObexTheme {
+    val bg = Color.parseColor("#06070D")
+    val sheetBg = Color.parseColor("#0E1019")
+    val surfaceMuted = Color.parseColor("#161926")
+    val ink = Color.parseColor("#F4EFE9")
+    val inkDark = Color.parseColor("#06070D")
+    val inkDim = Color.parseColor("#A4A8BC")
+    val inkMute = Color.parseColor("#8E93A8")
+    val inkFaint = Color.parseColor("#54596E")
+    val hairline = Color.parseColor("#1AF4EFE9")
+    val ember = Color.parseColor("#E63A2E")
+    val live = Color.parseColor("#34D399")
+    val warn = Color.parseColor("#E0AD48")
+
+    val fontMedium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    val fontLight: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+    val fontMono: Typeface = Typeface.MONOSPACE
+
+    fun dp(ctx: Context, v: Int): Int = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics
+    ).toInt()
+
+    fun divider(ctx: Context): View = View(ctx).apply {
+        setBackgroundColor(hairline)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(ctx, 1).coerceAtLeast(1)
+        )
+    }
+
+    fun underlineBg(ctx: Context, color: Int, thicknessDp: Int = 2): LayerDrawable {
+        val line = GradientDrawable().apply { setColor(color) }
+        return LayerDrawable(arrayOf(line)).apply {
+            setLayerGravity(0, Gravity.BOTTOM)
+            setLayerHeight(0, dp(ctx, thicknessDp).coerceAtLeast(1))
+        }
+    }
+
+    fun roundedBg(ctx: Context, fill: Int, radiusDp: Int = 8): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dp(ctx, radiusDp).toFloat()
+        }
+
+    fun styleCta(ctx: Context, btn: Button, fill: Int, textColor: Int, enabled: Boolean) {
+        btn.isEnabled = enabled
+        btn.setTextColor(if (enabled) textColor else inkMute)
+        btn.background = roundedBg(ctx, if (enabled) fill else surfaceMuted, 8)
+    }
+
+    fun ctaButton(ctx: Context, label: String, fill: Int, textColor: Int, onClick: () -> Unit): Button =
+        Button(ctx).apply {
+            text = label
+            isAllCaps = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = fontMedium
+            letterSpacing = 0.01f
+            stateListAnimator = null
+            minimumHeight = dp(ctx, 52)
+            setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14))
+            styleCta(ctx, this, fill, textColor, true)
+            setOnClickListener { onClick() }
+        }
+
+    fun disclosureRow(
+        ctx: Context,
+        title: String,
+        value: String,
+        valueColor: Int,
+        onClick: () -> Unit
+    ): LinearLayout {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(ctx, 54)
+            setPadding(0, dp(ctx, 14), 0, dp(ctx, 14))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+        val left = TextView(ctx).apply {
+            text = title
+            setTextColor(ink)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        }
+        val count = TextView(ctx).apply {
+            text = value
+            setTextColor(valueColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = fontMono
+            setPadding(0, 0, dp(ctx, 10), 0)
+        }
+        val chevron = TextView(ctx).apply {
+            text = "›"
+            setTextColor(inkFaint)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        }
+        row.addView(left, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(count)
+        row.addView(chevron)
+        return row
+    }
+
+    fun lpMatch(top: Int = 0, bottom: Int = 0): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    ).apply {
+        topMargin = top
+        bottomMargin = bottom
+    }
+
+    fun formatAlg(raw: String): String = when (raw.lowercase()) {
+        "ssh-rsa" -> "RSA"
+        "rsa-2048" -> "RSA-2048"
+        "rsa-4096" -> "RSA-4096"
+        "ssh-ed25519", "eddsa", "ed25519" -> "Ed25519"
+        "ecdsa-p256", "es256" -> "ECDSA"
+        "wireguard" -> "WireGuard"
+        "wireguard-psk256" -> "WG-PSK"
+        "aes-256-gcm" -> "AES-GCM"
+        "aes-256-cbc" -> "AES-CBC"
+        "xchacha20-poly1305" -> "XChaCha20"
+        "hs256" -> "HMAC-256"
+        "rs256" -> "RS256"
+        "x25519" -> "X25519"
+        "x25519mlkem768" -> "PQ-Hybrid"
+        "fernet" -> "Fernet"
+        else -> raw
+    }
+
+    fun profileDisplayName(id: String): String = when (id) {
+        "pq-hybrid-2026" -> "Standard"
+        "rsa-evict-2026" -> "RSA compromised"
+        "symmetric-lockdown" -> "All public-key compromised"
+        else -> id
+    }
+
+    fun profileRuleHint(id: String): String = when (id) {
+        "pq-hybrid-2026" -> "Normal mode · upgrades old keys to quantum-safe defaults"
+        "rsa-evict-2026" -> "Emergency · replaces every RSA key right now"
+        "symmetric-lockdown" -> "Max emergency · replaces all public keys with symmetric secrets"
+        else -> ""
+    }
+}
