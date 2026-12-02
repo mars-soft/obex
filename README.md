@@ -9,10 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mars-soft/obex/releases/latest">Download CLI</a> ·
+  <a href="#download--install">Download (CLI · Android · iOS)</a> ·
   <a href="#try-it-in-60-seconds">60-Second Demo</a> ·
   <a href="#how-obex-works">How It Works</a> ·
-  <a href="#native-ios--android-apps">iOS &amp; Android</a> ·
   <a href="SECURITY.md">Security</a> ·
   <a href="#license--commercial-licensing">AGPL-3.0 / Commercial</a>
 </p>
@@ -34,6 +33,18 @@ Everyone is worried about RSA and public-key encryption getting cracked — by q
 | **"Key rotations break production and log everyone out."** | Obex uses an atomic **4-phase hot-swap** (`Stage → Verify canary → Promote → Retire`). Old tokens stay valid during cutover, canary verification runs before promotion, and any error rolls back automatically. |
 | **"My laptop got stolen or a token leaked and I'm away from my desk."** | Open Obex on your phone, pass Face ID / Biometrics, and hit **Break Glass**. Pre-approved containment playbooks run **directly from your phone** using credentials locked in your phone's Secure Enclave / StrongBox — no server required. |
 | **"Hardcoded legacy crypto keeps sneaking back into repos."** | Run `obex check` in CI to fail PRs that reintroduce banned algorithms, and tap **Agent brief** (`obex prompt`) to copy exact file-and-line remediation instructions for any manual code fix. |
+
+---
+
+## Download & Install
+
+Grab prebuilt binaries directly from [GitHub Releases](https://github.com/mars-soft/obex/releases/latest) and verify against `SHA256SUMS`:
+
+| Platform | Package | How to install |
+| --- | --- | --- |
+| **Android (9+)** | `obex_v*_android.apk` *(signed release)* | Download on your phone and tap to install — or track `https://github.com/mars-soft/obex` in [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates. |
+| **iOS (17+)** | `obex_v*_ios_unsigned.ipa` *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
+| **Linux / macOS CLI** | `obex_v*_{linux,darwin}_{amd64,arm64}.tar.gz` | Extract the static `obex` binary into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
 
 ---
 
