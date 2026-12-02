@@ -1,79 +1,178 @@
-# obex
+<p align="center">
+  <img src="internal/webui/mars-mark.png" alt="MARS Software" width="72" />
+</p>
 
-**Crypto-agility control plane and phone-native break-glass containment.**
+<h1 align="center">obex</h1>
 
-Obex scans your hosts, repositories, and cloud brokers for observed cryptographic assets (keys, weak code patterns, TLS/SSH/tunnel settings), plans rotations against swappable policy profiles, and lets you execute SHA-256-pinned break-glass containment playbooks directly from Android or iOS over cellular — even when your laptop or CI is offline.
+<p align="center">
+  <strong>When encryption breaks, swap every key in seconds — from your phone.</strong>
+</p>
 
-## Why Obex
+<p align="center">
+  <a href="https://github.com/mars-soft/obex/releases/latest">Download CLI</a> ·
+  <a href="#try-it-in-60-seconds">60-Second Demo</a> ·
+  <a href="#how-obex-works">How It Works</a> ·
+  <a href="#native-ios--android-apps">iOS &amp; Android</a> ·
+  <a href="SECURITY.md">Security</a> ·
+  <a href="#license--commercial-licensing">AGPL-3.0 / Commercial</a>
+</p>
 
-Cryptographic assumptions change on short notice — whether from RSA deprecation, leaked production tokens, stolen laptops, or shifts in post-quantum standards. Most teams discover too late that keys, secrets, and weak algorithms are scattered across repos, `.env` schemas, VPS hosts, and cloud consoles.
+Everyone is worried about RSA and public-key encryption getting cracked — by quantum computers, a surprise math breakthrough, or a stolen laptop at 2 AM. The scary reality is that most teams don't even know where all their keys are hidden, and replacing them under fire means hours of panic and broken production apps.
 
-Obex gives you three primitives in one small Go binary + native mobile apps:
+**Obex solves both problems before an emergency hits.** It scans your repos, servers, and cloud accounts to find every vulnerable key and cipher, lets you swap them live with **zero downtime**, and puts an emergency **Break Glass** switch on your iPhone or Android that revokes cloud access over cellular — **even if your laptop or server is dead or compromised.**
 
-1. **Observed-only crypto inventory:** Scans local hosts (OpenSSH, GPG, Tailscale), repositories (`.env.example`, Zod/Pydantic/Go env schemas, crypto calls, `fleet-shape.json`), and connected brokers without guessing or fabricating assets.
-2. **Swappable crypto policy profiles:** Built-in `pq-hybrid-2026`, `rsa-evict-2026`, and `symmetric-lockdown` profiles, plus custom JSON profiles via `obex plan -profile path/to/policy.json`.
-3. **Phone-native Break Glass (`pkg/obexcore`):** One shared Go engine compiled via `gomobile` into Android (`obexcore.aar`) and iOS (`Obexcore.xcframework`) with a 32-provider allowlisted catalog, AWS SigV4 signing, hardware-backed phone token vault, and biometric SHA-256 playbook pinning.
+![Live Key Rotation — Vulnerable RSA to Ed25519 to Quantum-Resistant HMAC-256](docs/images/obex-live-rotation.png)
 
-## Quickstart
+---
 
-### Install CLI
+## Why Teams Need This Right Now
 
-Requires Go 1.26+.
+| What keeps you up at night | What Obex does in seconds |
+| --- | --- |
+| **"What if RSA or elliptic-curve encryption breaks tomorrow?"** | Flip **Incident Mode** (`RSA compromised` or `All public-key compromised`). Obex immediately re-plans your fleet and hot-swaps every managed signing key into quantum-resistant symmetric `HMAC-256` (`HS256`) with a signed audit trail. |
+| **"I don't even know where all our keys and weak ciphers live."** | `obex discover` scans local hosts (OpenSSH, GPG, Tailscale), repositories (`*.obex-keyring.json`, `.env` schemas, hardcoded crypto calls), and cloud brokers — reporting only real, observed assets. |
+| **"Key rotations break production and log everyone out."** | Obex uses an atomic **4-phase hot-swap** (`Stage → Verify canary → Promote → Retire`). Old tokens stay valid during cutover, canary verification runs before promotion, and any error rolls back automatically. |
+| **"My laptop got stolen or a token leaked and I'm away from my desk."** | Open Obex on your phone, pass Face ID / Biometrics, and hit **Break Glass**. Pre-approved containment playbooks run **directly from your phone** using credentials locked in your phone's Secure Enclave / StrongBox — no server required. |
+| **"Hardcoded legacy crypto keeps sneaking back into repos."** | Run `obex check` in CI to fail PRs that reintroduce banned algorithms, and tap **Agent brief** (`obex prompt`) to copy exact file-and-line remediation instructions for any manual code fix. |
+
+---
+
+## How Obex Works
+
+![How Obex Works — 4 End-to-End Flows](docs/images/obex-user-flows.png)
+
+---
+
+## Try It in 60 Seconds
+
+Test a full live rotation right now on a throwaway 2048-bit RSA key — zero impact on any real keys or servers.
+
+### 1. Install the CLI
+
+Download a prebuilt static binary from [GitHub Releases](https://github.com/mars-soft/obex/releases/latest), or install with Go 1.26+:
 
 ```bash
 go install github.com/mars-soft/obex/cmd/obex@latest
 obex version
 ```
 
-Or build from source:
+### 2. Create a throwaway RSA keyring and rotate it twice
 
 ```bash
-git clone https://github.com/mars-soft/obex.git
-cd obex
-go build -o obex ./cmd/obex
+DEMO=$(mktemp -d)
+mkdir -p "$DEMO/demo-app"
+
+# Generate a throwaway 2048-bit RSA signing keyring (RS256)
+python3 - "$DEMO/demo-app" <<'PY'
+import json, subprocess, sys, pathlib
+out = pathlib.Path(sys.argv[1])
+pem = subprocess.check_output(
+    ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"],
+    stderr=subprocess.DEVNULL,
+).decode()
+pub = subprocess.check_output(
+    ["openssl", "pkey", "-pubout"], input=pem.encode(), stderr=subprocess.DEVNULL
+).decode()
+(out / "api-jwt.obex-keyring.json").write_text(json.dumps({
+    "active": "legacy-rsa-1",
+    "keys": {"legacy-rsa-1": {"alg": "RS256", "private": pem, "public": pub}},
+}, indent=2))
+PY
+
+export OBEX_STATE_DIR="$DEMO/state"
+
+# 1. Scan the repo — Obex discovers the RS256 keyring automatically
+obex scan -repos "$DEMO/demo-app" -host=false
+
+# 2. Preview what Standard posture wants to fix (zero disk changes)
+obex swap -profile pq-hybrid-2026
+
+# 3. Rotate LIVE: RS256 -> EdDSA (stages new key, verifies canary, promotes, retires RSA)
+obex swap -profile pq-hybrid-2026 -dry-run=false
+
+# 4. Simulate a total public-key break: rotate LIVE EdDSA -> quantum-resistant HS256
+obex swap -profile symmetric-lockdown -dry-run=false
+
+# 5. Verify the Ed25519-signed, SHA-256 hash-chained audit log
+obex audit
 ```
 
-### Scan, Plan, and Serve
+**What actually happens on disk (in ~1 millisecond per rotation):**
+
+```json
+{
+  "profileName": "pq-hybrid-2026",
+  "dryRun": false,
+  "succeeded": 1,
+  "failed": 0,
+  "results": [
+    {
+      "assetName": "api-jwt",
+      "status": "ok",
+      "beforeAlg": "RS256",
+      "afterAlg": "EdDSA",
+      "detail": "staged signing key k-...-01 (EdDSA) alongside legacy-rsa-1 -> promoted signing active key -> retired signing key legacy-rsa-1"
+    }
+  ]
+}
+```
+
+And after `symmetric-lockdown`, `api-jwt.obex-keyring.json` holds only the newly promoted `HS256` symmetric key — every legacy RSA and EdDSA key is gone, and `obex audit` returns `"verified": true` across every phase.
+
+---
+
+## Zero-Downtime Keyrings in 5 Lines of Code
+
+To make any Go or Node/TypeScript service hot-swappable without restarts or deploys, read keys from an `*.obex-keyring.json` file using the included runtime SDKs (`pkg/keyring` for Go, `sdk/ts` `@mars-soft/keyring` for Node/TS). During a swap, Obex writes the new key alongside the old one, verifies signing/encryption with a canary, switches `active`, and retires the old key cleanly.
+
+### Go (`pkg/keyring`)
+
+```go
+raw, _ := os.ReadFile("api-jwt.obex-keyring.json")
+kr, _ := keyring.ParseSigningKeyring(raw)
+
+token, _ := kr.Sign([]byte(`{"sub":"user_42"}`))
+payload, kid, alg, _ := kr.Verify(token) // verifies both new active and staged/retiring keys
+```
+
+### Node / TypeScript (`@mars-soft/keyring`)
+
+```js
+import { readFileSync } from "node:fs";
+import { SigningKeyring } from "@mars-soft/keyring";
+
+const kr = SigningKeyring.fromJSON(readFileSync("api-jwt.obex-keyring.json", "utf8"));
+const token = kr.sign('{"sub":"user_42"}');
+const { payload, keyId, alg } = kr.verify(token);
+```
+
+---
+
+## Native iOS & Android Apps
+
+Both mobile apps share one Go security core (`pkg/obexcore`, compiled via `gomobile` into `Obexcore.xcframework` and `obexcore.aar`), talk to your node over post-quantum hybrid **TLS 1.3 (`X25519MLKEM768`)** with SPKI pinning, and keep your device identity and emergency vendor tokens locked inside hardware keystores.
+
+![Native iOS & Android Apps — Shared Go Core & Hardware Keystore](docs/images/obex-mobile-parity.png)
+
+### Pair your phone in 30 seconds
 
 ```bash
+# Scan your real machine & repos
 obex discover
-obex plan -profile pq-hybrid-2026
-obex check -profile pq-hybrid-2026
-```
 
-Start the local web UI and direct pinned TLS 1.3 node for mobile pairing:
-
-```bash
+# Start local web UI + pinned TLS 1.3 remote listener
 obex serve -local 127.0.0.1:8787 -remote <tailnet-or-lan-ip>:9443
+
+# Print a pairing link / QR (obex://pair?...) and open it on Obex Mobile
+obex pair
 ```
 
-Generate a pairing URI (`obex://pair?...`) from the local UI or CLI (`obex pair`) and open it on Obex Mobile (Android or iOS).
+Opening an `obex://pair?...` link on an already-paired phone always displays a **Replace paired node?** confirmation sheet showing both the current and incoming host + pinned SPKI fingerprints before replacing anything.
 
-### MCP Server & Break-Glass Playbook Authoring
+### Build from source
 
-Obex includes a stdio MCP server and an agent skill ([skills/obex-break-glass/SKILL.md](skills/obex-break-glass/SKILL.md)) for deterministic break-glass playbook scaffolding:
-
-```bash
-obex playbook scaffold --write
-obex playbook audit
-obex playbook approve <playbook-id>
-```
-
-Or expose the tools over stdio MCP:
-
-```bash
-obex mcp
-```
-
-Playbooks are validated against provider host allowlists, reject embedded secret patterns and placeholders, and require interactive TTY or on-phone biometric SHA-256 pinning before execution.
-
-## Mobile Apps (Android & iOS)
-
-Both mobile apps share the same Go break-glass engine (`pkg/obexcore`) and dark terse UI.
-
-### Android
-
-Requires Android SDK (API 35), Android NDK, JDK 17+, and Go 1.26+.
+<details>
+<summary><strong>Android</strong> (API 35, Android NDK, JDK 17+, Go 1.26+)</summary>
 
 ```bash
 ./scripts/build-mobilecore.sh android
@@ -81,11 +180,12 @@ cd apps/android
 ./gradlew assembleDebug
 ```
 
-For signed release APKs, provide an absolute `OBEX_KEYSTORE_PATH` along with `OBEX_KEYSTORE_PASSWORD`, `OBEX_KEY_ALIAS`, and `OBEX_KEY_PASSWORD` in the environment and run `./gradlew assembleRelease`.
+For signed release APKs, set `OBEX_KEYSTORE_PATH`, `OBEX_KEYSTORE_PASSWORD`, `OBEX_KEY_ALIAS`, and `OBEX_KEY_PASSWORD` in the environment and run `./gradlew assembleRelease`.
 
-### iOS
+</details>
 
-Requires macOS, Xcode 16+ (iOS 17+ deployment target), [XcodeGen](https://github.com/yonaskolb/XcodeGen), and Go 1.26+.
+<details>
+<summary><strong>iOS</strong> (macOS, Xcode 16+, iOS 17+, XcodeGen, Go 1.26+)</summary>
 
 ```bash
 ./scripts/build-mobilecore.sh ios
@@ -94,9 +194,48 @@ xcodegen generate
 open ObexMobile.xcodeproj
 ```
 
-## Clipboard Integration
+</details>
 
-When copying migration briefs (`obex prompt -copy`) or asset paths from mobile, the node attempts standard host clipboard utilities (`pbcopy`, `wl-copy`, `xclip`, `xsel`) or a whitespace-delimited command specified via `OBEX_CLIPBOARD_CMD` (no shell quoting/spaces in arguments), falling back to the phone clipboard if unavailable.
+---
+
+## Break-Glass Containment & AI-Safe MCP Server
+
+When a laptop disappears, a VPS is compromised, or an API token leaks, waiting on SSH or CI is too slow. Obex ships with deterministic break-glass playbook templates across 32 allowlisted cloud and infrastructure providers (Cloudflare, GitHub, Tailscale, AWS SigV4, Doppler, Hetzner, Fly, GCP, Vault, Vercel, and more).
+
+- **Phone-direct execution:** Store emergency revocation tokens in your phone's encrypted **Phone Token Vault** and run approved playbooks straight from iOS or Android over cellular — even if your server is offline.
+- **Human-locked approval:** AI agents can inspect inventory and draft, validate, audit, or dry-run playbooks over stdio MCP (`obex mcp` + [skills/obex-break-glass/SKILL.md](skills/obex-break-glass/SKILL.md)), **but cannot approve or execute them.** Every playbook is locked to its exact SHA-256 hash by a human via interactive TTY (`obex playbook approve`) or on-phone biometrics before it can run.
+
+```bash
+obex playbook scaffold --write
+obex playbook audit
+obex playbook approve <playbook-id>
+```
+
+---
+
+## Policy Profiles & CI Gating
+
+Built-in profiles cover day-to-day hardening and emergency crypto breaks — or pass your own JSON policy with `-profile path/to/policy.json`:
+
+| Profile | Mode | What it enforces |
+| --- | --- | --- |
+| `pq-hybrid-2026` | **Standard** | Upgrades RSA and legacy ciphers to `Ed25519`, `AES-256-GCM`, and post-quantum hybrid TLS (`X25519MLKEM768`). |
+| `rsa-evict-2026` | **RSA compromised** | Flags every RSA key and hardcoded RSA call across your fleet for immediate replacement. |
+| `symmetric-lockdown` | **All public-key compromised** | Evicts RSA, ECDSA, and Ed25519 into quantum-resistant symmetric `HMAC-256` (`HS256`) and `AES-256-GCM`. |
+
+Gate pull requests in CI so weak crypto never creeps back in:
+
+```bash
+obex check -profile pq-hybrid-2026 -repo .
+```
+
+Copy remediation instructions for manual code findings directly to your clipboard (`pbcopy`, `wl-copy`, `xclip`, `xsel`, or custom `OBEX_CLIPBOARD_CMD`):
+
+```bash
+obex prompt -profile pq-hybrid-2026 -copy
+```
+
+---
 
 ## Building Release Archives
 
@@ -108,7 +247,7 @@ Produces stripped `linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm6
 
 ## Security
 
-See [SECURITY.md](SECURITY.md) for the security model and vulnerability reporting instructions.
+See [SECURITY.md](SECURITY.md) for the security architecture, threat model, and private vulnerability reporting instructions.
 
 ## License & Commercial Licensing
 
