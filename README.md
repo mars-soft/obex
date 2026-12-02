@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="internal/webui/mars-mark.png" alt="MARS Software" width="72" />
+  <img src="docs/images/obex-icon-192.png" alt="Obex" width="96" height="96" />
 </p>
 
 <h1 align="center">obex</h1>

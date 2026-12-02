@@ -6,7 +6,7 @@ import (
 	"net/http"
 )
 
-//go:embed index.html style.css app.js mars-mark.png favicon.png
+//go:embed index.html style.css app.js mars-mark.png favicon.png apple-touch-icon.png
 var files embed.FS
 
 func Handler() http.Handler {

@@ -8,7 +8,7 @@ import (
 
 func TestEmbeddedAssetsServed(t *testing.T) {
 	h := Handler()
-	for _, path := range []string{"/", "/style.css", "/app.js", "/mars-mark.png", "/favicon.png"} {
+	for _, path := range []string{"/", "/style.css", "/app.js", "/mars-mark.png", "/favicon.png", "/apple-touch-icon.png"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
