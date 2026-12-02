@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -36,6 +38,9 @@ func BuildPlan(assets []inventory.Asset, prof profile.CryptoProfile, forceRotate
 		Actions:     []PlanAction{},
 	}
 	stamp := now.Format("20060102-150405")
+	var nonce [4]byte
+	_, _ = rand.Read(nonce[:])
+	tag := hex.EncodeToString(nonce[:])
 
 	for i, a := range assets {
 		compliant := prof.IsCompliant(a.Slot, a.CurrentAlg)
@@ -51,7 +56,7 @@ func BuildPlan(assets []inventory.Asset, prof profile.CryptoProfile, forceRotate
 		if compliant && forceRotateAll {
 			reason = "forced key rotation requested"
 		}
-		kid := fmt.Sprintf("k-%s-%02d", stamp, i+1)
+		kid := fmt.Sprintf("k-%s-%s-%02d", stamp, tag, i+1)
 		automated := a.Readiness == inventory.ReadinessHotSwap ||
 			a.Readiness == inventory.ReadinessConfigSwap ||
 			a.Readiness == inventory.ReadinessAPIRotate

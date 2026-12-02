@@ -146,3 +146,26 @@ func TestRealHostScanDryRunZeroFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPlanSubSecondKeyIDsUnique(t *testing.T) {
+	assets := []inventory.Asset{{
+		ID:         "k1",
+		Name:       "api-jwt",
+		Slot:       "sign.software",
+		CurrentAlg: "RS256",
+		Readiness:  inventory.ReadinessHotSwap,
+		Connector:  "keyring-file",
+	}}
+	prof, err := profile.Resolve("pq-hybrid-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1 := BuildPlan(assets, prof, false)
+	p2 := BuildPlan(assets, prof, false)
+	if len(p1.Actions) != 1 || len(p2.Actions) != 1 {
+		t.Fatalf("expected 1 action in each plan")
+	}
+	if p1.Actions[0].NewKeyID == p2.Actions[0].NewKeyID {
+		t.Fatalf("sub-second plans collided on key id %q", p1.Actions[0].NewKeyID)
+	}
+}
