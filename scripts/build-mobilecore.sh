@@ -5,11 +5,45 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${1:-android}"
 OUT_ARG="${2:-}"
 
-ensure_gobind() {
-  TMPBIN="$(mktemp -d)"
-  trap 'rm -rf "$TMPBIN"' EXIT
-  (cd "$ROOT" && go build -o "$TMPBIN/gobind" golang.org/x/mobile/cmd/gobind)
-  export PATH="$TMPBIN:$PATH"
+WORK_ROOT=""
+STAGE_SRC=""
+
+prepare_workspace() {
+  if [ -n "$STAGE_SRC" ]; then
+    return
+  fi
+  if [ -d /tmp ] && [ -w /tmp ]; then
+    WORK_ROOT="$(mktemp -d /tmp/obex-mobilecore.XXXXXX)"
+  else
+    WORK_ROOT="$(mktemp -d)"
+  fi
+  trap 'rm -rf "$WORK_ROOT"' EXIT
+  STAGE_SRC="$WORK_ROOT/src"
+  mkdir -p "$WORK_ROOT/bin" "$STAGE_SRC" "$WORK_ROOT/tmp"
+  cp "$ROOT/go.mod" "$ROOT/go.sum" "$STAGE_SRC/"
+  cp -R "$ROOT/pkg" "$ROOT/internal" "$STAGE_SRC/"
+  export TMPDIR="$WORK_ROOT/tmp"
+  (cd "$STAGE_SRC" && go build -o "$WORK_ROOT/bin/gobind" golang.org/x/mobile/cmd/gobind)
+  export PATH="$WORK_ROOT/bin:$PATH"
+}
+
+resolve_output_path() {
+  local raw="${1%/}"
+  local base
+  base="$(basename "$raw")"
+  if [ -z "$raw" ] || [ "$base" = "." ] || [ "$base" = ".." ] || [ "$base" = "/" ]; then
+    echo "error: refusing unsafe output path: $1" >&2
+    exit 2
+  fi
+  local dir resolved
+  dir="$(dirname "$raw")"
+  mkdir -p "$dir"
+  resolved="$(cd "$dir" && pwd)/$base"
+  if [ "$resolved" = "/" ] || [ "$resolved" = "$HOME" ] || [ "$resolved" = "$ROOT" ]; then
+    echo "error: refusing unsafe output path: $1" >&2
+    exit 2
+  fi
+  printf '%s\n' "$resolved"
 }
 
 ensure_java() {
@@ -59,11 +93,12 @@ ensure_android_ndk() {
 build_android() {
   ensure_java
   ensure_android_ndk
-  local out="${OUT_ARG:-${OBEX_MOBILECORE_AAR:-$ROOT/apps/android/app/libs/obexcore.aar}}"
-  mkdir -p "$(dirname "$out")"
+  local out
+  out="$(resolve_output_path "${OUT_ARG:-${OBEX_MOBILECORE_AAR:-$ROOT/apps/android/app/libs/obexcore.aar}}")"
+  prepare_workspace
   local targets="${OBEX_ANDROID_TARGETS:-android/arm64,android/amd64}"
   echo "[mobilecore] building $out ($targets)"
-  (cd "$ROOT" && go tool gomobile bind -ldflags="-s -w" -target="$targets" -androidapi 28 -o "$out" ./pkg/obexcore)
+  (cd "$STAGE_SRC" && go tool gomobile bind -trimpath -ldflags="-s -w" -target="$targets" -androidapi 28 -o "$out" ./pkg/obexcore)
 }
 
 build_ios() {
@@ -71,15 +106,14 @@ build_ios() {
     echo "error: iOS xcframework builds require macOS with Xcode" >&2
     exit 1
   fi
-  local out="${OUT_ARG:-${OBEX_MOBILECORE_XCFRAMEWORK:-$ROOT/apps/ios/Frameworks/Obexcore.xcframework}}"
-  mkdir -p "$(dirname "$out")"
+  local out
+  out="$(resolve_output_path "${OUT_ARG:-${OBEX_MOBILECORE_XCFRAMEWORK:-$ROOT/apps/ios/Frameworks/Obexcore.xcframework}}")"
+  prepare_workspace
   rm -rf "$out"
   local targets="${OBEX_IOS_TARGETS:-ios,iossimulator}"
   echo "[mobilecore] building $out ($targets)"
-  (cd "$ROOT" && go tool gomobile bind -ldflags="-s -w" -target="$targets" -iosversion 17.0 -o "$out" ./pkg/obexcore)
+  (cd "$STAGE_SRC" && go tool gomobile bind -trimpath -ldflags="-s -w" -target="$targets" -iosversion 17.0 -o "$out" ./pkg/obexcore)
 }
-
-ensure_gobind
 
 case "$TARGET" in
   android)
