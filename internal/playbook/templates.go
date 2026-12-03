@@ -15,7 +15,7 @@ type StarterInfo struct {
 }
 
 func StarterCatalog() []StarterInfo {
-	return []StarterInfo{
+	out := []StarterInfo{
 		{
 			Name: "tailscale-yeet-device", Description: "Remove a stolen or compromised device from your tailnet over HTTPS",
 			Provider: "tailscale", Scenario: ScenarioStolenDevice, Tier: TierPhoneDirect,
@@ -82,6 +82,7 @@ func StarterCatalog() []StarterInfo {
 			Required: []string{"id", "provider", "portal_url"},
 		},
 	}
+	return append(out, pqcStarterCatalog()...)
 }
 
 func BuildStarterPlaybook(templateName string, params map[string]string) (Playbook, error) {
@@ -393,6 +394,9 @@ func BuildStarterPlaybook(templateName string, params map[string]string) (Playbo
 		}, nil
 
 	default:
+		if pb, ok := buildPQCStarterPlaybook(templateName, id, get); ok {
+			return pb, nil
+		}
 		return Playbook{}, fmt.Errorf("unknown starter template %q", templateName)
 	}
 }

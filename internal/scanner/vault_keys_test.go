@@ -66,3 +66,23 @@ func TestIsNonActionableCodeLineFiltersCommentsTypesAndOIDCVerify(t *testing.T) 
 		}
 	}
 }
+
+func TestAgeX25519RecommendsPQBackupTemplate(t *testing.T) {
+	now := time.Now().UTC()
+	dopplerAssets := ParseDopplerCryptoKeyNames("infra", "prd", []string{"BACKUP_AGE_PRIVATE_KEY", "BACKUP_AGE_PRIVATE_KEY_PREVIOUS"}, now)
+	if len(dopplerAssets) != 1 || dopplerAssets[0].CurrentAlg != "age-x25519" {
+		t.Fatalf("expected 1 age-x25519 Doppler asset, got %+v", dopplerAssets)
+	}
+	if got := dopplerAssets[0].Metadata["recommendedTemplate"]; got != "doppler-age-pq-backup" {
+		t.Fatalf("expected doppler recommendedTemplate=doppler-age-pq-backup even with _PREVIOUS, got %q", got)
+	}
+
+	opRaw := []byte(`[{"id":"age-1","title":"Prod Age Key","category":"SECURE_NOTE","vault":{"name":"Ops"}}]`)
+	opAssets := ParseOnePasswordCryptoItems(opRaw, now)
+	if len(opAssets) != 1 || opAssets[0].CurrentAlg != "age-x25519" {
+		t.Fatalf("expected 1 age-x25519 1Password asset, got %+v", opAssets)
+	}
+	if got := opAssets[0].Metadata["recommendedTemplate"]; got != "doppler-age-pq-backup" {
+		t.Fatalf("expected 1Password recommendedTemplate=doppler-age-pq-backup, got %q", got)
+	}
+}

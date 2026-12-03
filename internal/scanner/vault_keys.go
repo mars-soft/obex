@@ -157,6 +157,9 @@ func ParseDopplerCryptoKeyNames(project, config string, names []string, now time
 				meta["recommendedTemplate"] = "doppler-dual-key-pair"
 			}
 		}
+		if spec.alg == "age-x25519" {
+			meta["recommendedTemplate"] = "doppler-age-pq-backup"
+		}
 		out = append(out, inventory.Asset{
 			ID:            assetID("doppler-key", project, config, upper),
 			Name:          envName,
@@ -273,31 +276,35 @@ func ParseOnePasswordCryptoItems(raw []byte, now time.Time) []inventory.Asset {
 		if spec.issuer != "" {
 			tags = append(tags, "issuer:"+strings.ToLower(spec.issuer))
 		}
+		meta := map[string]string{
+			"opItemId": it.ID,
+			"opVault":  vault,
+			"source":   "op-cli",
+			"evidence": "present",
+			"kind":     "key",
+			"issuer":   spec.issuer,
+			"rotation": spec.rotation,
+			"label":    it.Title,
+			"purpose":  fmt.Sprintf("Stored in 1Password (%s) · %s", vault, spec.purpose),
+			"usedBy":   "1Password · " + vault,
+			"impact":   spec.impact,
+			"tags":     strings.Join(tags, ","),
+		}
+		if spec.alg == "age-x25519" {
+			meta["recommendedTemplate"] = "doppler-age-pq-backup"
+		}
 		out = append(out, inventory.Asset{
-			ID:         assetID("op-key", it.ID),
-			Name:       it.Title,
-			Scope:      "broker:1password",
-			Location:   "op://" + vault + "/" + it.Title,
-			Slot:       spec.slot,
-			CurrentAlg: spec.alg,
-			KeyID:      it.ID,
-			Readiness:  spec.readiness,
-			Connector:  "1password",
-			VaultRef:   "op://" + vault + "/" + it.ID,
-			Metadata: map[string]string{
-				"opItemId": it.ID,
-				"opVault":  vault,
-				"source":   "op-cli",
-				"evidence": "present",
-				"kind":     "key",
-				"issuer":   spec.issuer,
-				"rotation": spec.rotation,
-				"label":    it.Title,
-				"purpose":  fmt.Sprintf("Stored in 1Password (%s) · %s", vault, spec.purpose),
-				"usedBy":   "1Password · " + vault,
-				"impact":   spec.impact,
-				"tags":     strings.Join(tags, ","),
-			},
+			ID:            assetID("op-key", it.ID),
+			Name:          it.Title,
+			Scope:         "broker:1password",
+			Location:      "op://" + vault + "/" + it.Title,
+			Slot:          spec.slot,
+			CurrentAlg:    spec.alg,
+			KeyID:         it.ID,
+			Readiness:     spec.readiness,
+			Connector:     "1password",
+			VaultRef:      "op://" + vault + "/" + it.ID,
+			Metadata:      meta,
 			LastScannedAt: now,
 		})
 	}
