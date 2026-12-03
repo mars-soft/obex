@@ -1,6 +1,6 @@
 {
   "name": "@mars-soft/keyring",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "main": "./keyring.mjs",
   "types": "./keyring.d.ts",
@@ -12,5 +12,8 @@
   },
   "scripts": {
     "test": "node --test keyring.test.mjs"
+  },
+  "engines": {
+    "node": ">=24.7.0"
   }
 }

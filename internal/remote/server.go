@@ -142,37 +142,7 @@ func (s *Server) registerAPI(mux *http.ServeMux, requireDeviceAuth bool) {
 		writeJSON(w, http.StatusOK, map[string]any{"uri": uri, "token": token, "pin": s.tlsPinHex, "ttlSeconds": 300})
 	})
 
-	mux.HandleFunc("POST /api/v1/pair/complete", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Token     string `json:"token"`
-			DeviceID  string `json:"deviceId"`
-			Name      string `json:"name"`
-			Alg       string `json:"alg"`
-			PublicPEM string `json:"publicPem"`
-		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
-			writeErr(w, http.StatusBadRequest, "invalid json")
-			return
-		}
-		dev, err := s.auth.CompletePairing(req.Token, req.DeviceID, req.Name, req.Alg, req.PublicPEM)
-		if err != nil {
-			writeErr(w, http.StatusUnauthorized, err.Error())
-			return
-		}
-		_, _ = s.store.AppendAudit(inventory.AuditEntry{
-			Actor:  "device:" + dev.ID,
-			Action: "pair",
-			Status: "ok",
-			Detail: "enrolled device " + dev.Name + " (" + dev.Alg + ")",
-		})
-		s.refreshAuditStatus()
-		s.hub.Publish("device_paired", DeviceSummary{ID: dev.ID, Name: dev.Name, Alg: dev.Alg, EnrolledAt: dev.EnrolledAt})
-		s.broadcastState()
-		if nextNonce, _, err := s.auth.IssueChallenge(); err == nil {
-			w.Header().Set("X-Obex-Next-Nonce", nextNonce)
-		}
-		writeJSON(w, http.StatusOK, dev)
-	})
+	mux.HandleFunc("POST /api/v1/pair/complete", s.handlePairComplete)
 
 	mux.HandleFunc("GET /api/v1/profiles", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, profile.BuiltinProfiles())
@@ -426,16 +396,35 @@ func (s *Server) guard(requireDeviceAuth bool, action string, next func(http.Res
 			devID := strings.TrimSpace(r.Header.Get("X-Obex-Device"))
 			nonce := strings.TrimSpace(r.Header.Get("X-Obex-Nonce"))
 			sig := strings.TrimSpace(r.Header.Get("X-Obex-Signature"))
-			dev, err := s.auth.VerifySignedCommand(devID, nonce, action, body, sig)
+			macHdr := strings.TrimSpace(r.Header.Get("X-Obex-Mac"))
+			dev, err := s.auth.VerifySignedRequest(devID, nonce, action, body, sig, macHdr)
 			if err != nil {
 				writeErr(w, http.StatusUnauthorized, err.Error())
 				return
 			}
+			tlsEkmHex, err := ExportTLSChannelBinding(r.TLS)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "tls channel binding failed")
+				return
+			}
 			actor = "device:" + dev.ID
-			if action != "stream" {
-				if nextNonce, _, err := s.auth.IssueChallenge(); err == nil {
-					w.Header().Set("X-Obex-Next-Nonce", nextNonce)
+			if action == "stream" {
+				if ack := SignStreamAck(dev, nonce, tlsEkmHex); ack != "" {
+					w.Header().Set("X-Obex-Server-Mac", ack)
 				}
+				next(w, r, actor, body)
+				return
+			}
+			nextNonce := ""
+			if n, _, err := s.auth.IssueChallenge(); err == nil {
+				nextNonce = n
+				w.Header().Set("X-Obex-Next-Nonce", nextNonce)
+			}
+			if dev.MACKeyB64 != "" {
+				bw := newMACResponseWriter(w)
+				next(bw, r, actor, body)
+				bw.flushTo(w, dev, action, nonce, nextNonce, tlsEkmHex)
+				return
 			}
 		}
 		next(w, r, actor, body)

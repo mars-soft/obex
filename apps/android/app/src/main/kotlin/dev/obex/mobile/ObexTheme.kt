@@ -138,6 +138,10 @@ object ObexTheme {
         "rs256" -> "RS256"
         "x25519" -> "X25519"
         "x25519mlkem768" -> "PQ-Hybrid"
+        "ml-dsa-65" -> "ML-DSA-65"
+        "ml-dsa-87" -> "ML-DSA-87"
+        "ml-kem-768" -> "ML-KEM-768"
+        "es256+hs256" -> "ES256+HS256"
         "fernet" -> "Fernet"
         else -> raw
     }
@@ -145,14 +149,16 @@ object ObexTheme {
     fun profileDisplayName(id: String): String = when (id) {
         "pq-hybrid-2026" -> "Standard"
         "rsa-evict-2026" -> "RSA compromised"
+        "pqc-evict-2026" -> "RSA + ECC compromised"
         "symmetric-lockdown" -> "All public-key compromised"
         else -> id
     }
 
     fun profileRuleHint(id: String): String = when (id) {
-        "pq-hybrid-2026" -> "Normal mode · upgrades old keys to quantum-safe defaults"
+        "pq-hybrid-2026" -> "Normal mode · upgrades RSA and legacy ciphers to PQ-hybrid defaults"
         "rsa-evict-2026" -> "Emergency · replaces every RSA key right now"
-        "symmetric-lockdown" -> "Max emergency · replaces all public keys with symmetric secrets"
+        "pqc-evict-2026" -> "Immediate RSA + ECC eviction → ML-DSA-65 + PQ TLS"
+        "symmetric-lockdown" -> "Max emergency · forces 256-bit symmetric secrets & PQ primitives"
         else -> ""
     }
 }

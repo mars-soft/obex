@@ -9,8 +9,10 @@ export interface AEADKeyringSpec {
   keys: Record<string, AEADKeyEntry>;
 }
 
+export type SigningAlg = "HS256" | "EdDSA" | "ES256" | "ML-DSA-65";
+
 export interface SigningKeyEntry {
-  alg: "HS256" | "EdDSA" | "ES256";
+  alg: SigningAlg;
   secret?: string;
   privatePem?: string;
   publicPem?: string;
@@ -23,7 +25,7 @@ export interface SigningKeyringSpec {
 }
 
 export function generateAEADKey(alg?: "aes-256-gcm"): AEADKeyEntry;
-export function generateSigningKey(alg?: "HS256" | "EdDSA" | "ES256"): SigningKeyEntry;
+export function generateSigningKey(alg?: SigningAlg): SigningKeyEntry;
 
 export class AEADKeyring {
   active: string;

@@ -92,7 +92,7 @@ struct ContentView: View {
                 return
             }
             connState = .connecting
-            let c = client ?? ObexClient(host: active.host, spkiPinHex: active.spkiPinHex)
+            let c = client ?? ObexClient(host: active.host, spkiPinHex: active.spkiPinHex, pqAuth: active.pqAuth)
             client = c
             Task { _ = await syncPlaybooksFromNode() }
             await c.streamEvents(
@@ -308,9 +308,9 @@ struct ContentView: View {
         do {
             let invite = try PairingInvite.parse(raw)
             let devId = PairedNode.stableDeviceId()
-            let newClient = ObexClient(host: invite.host, spkiPinHex: invite.spkiPinHex)
+            let newClient = ObexClient(host: invite.host, spkiPinHex: invite.spkiPinHex, pqAuth: true)
             _ = try await newClient.completePairing(token: invite.token, deviceId: devId, deviceName: UIDevice.current.name)
-            let paired = PairedNode(host: invite.host, spkiPinHex: invite.spkiPinHex, deviceId: devId)
+            let paired = PairedNode(host: invite.host, spkiPinHex: invite.spkiPinHex, deviceId: devId, pqAuth: true)
             paired.save()
             client?.close()
             client = newClient

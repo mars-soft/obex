@@ -1,6 +1,15 @@
 import Foundation
 import Obexcore
 
+struct PinnedNodeHTTPResponse {
+    let status: Int
+    let body: String
+    let nextNonce: String
+    let serverMac: String
+    let tlsCurve: String
+    let tlsEkm: String
+}
+
 private final class SwiftCredentialSource: NSObject, ObexcoreCredentialSourceProtocol {
     private let creds: [String: (VaultCredMeta, VaultSecret)]
 
@@ -54,6 +63,34 @@ private final class SwiftStepListener: NSObject, ObexcoreStepListenerProtocol {
         lock.lock()
         defer { lock.unlock() }
         return lastError
+    }
+}
+
+private final class SwiftStreamListener: NSObject, ObexcoreStreamListenerProtocol {
+    private let connectedHandler: (String, String) -> Bool
+    private let eventHandler: (String, String, String) -> Void
+    private let errorHandler: (Bool, String) -> Void
+
+    init(
+        onConnected: @escaping (String, String) -> Bool,
+        onEvent: @escaping (String, String, String) -> Void,
+        onError: @escaping (Bool, String) -> Void
+    ) {
+        self.connectedHandler = onConnected
+        self.eventHandler = onEvent
+        self.errorHandler = onError
+    }
+
+    func onConnected(_ serverMac: String?, tlsEkm: String?) -> Bool {
+        connectedHandler(serverMac ?? "", tlsEkm ?? "")
+    }
+
+    func onEvent(_ id_: String?, eventType: String?, data: String?) {
+        eventHandler(id_ ?? "", eventType ?? "", data ?? "")
+    }
+
+    func onError(_ fatal: Bool, message: String?) {
+        errorHandler(fatal, message ?? "")
     }
 }
 
@@ -117,5 +154,73 @@ enum ObexCoreBridge {
             return (false, err.localizedDescription)
         }
         return (true, msg)
+    }
+
+    static func pinnedNodePairComplete(
+        url: String,
+        spkiPinHex: String,
+        token: String,
+        deviceId: String,
+        name: String,
+        alg: String,
+        publicPem: String,
+        timeoutMs: Int = 15_000
+    ) throws -> PinnedNodeHTTPResponse {
+        var err: NSError?
+        let raw = ObexcorePinnedNodePairComplete(url, spkiPinHex, token, deviceId, name, alg, publicPem, timeoutMs, &err)
+        if let err {
+            throw err
+        }
+        return try parsePinnedNodeResponse(raw)
+    }
+
+    static func pinnedNodeRequest(
+        method: String,
+        url: String,
+        spkiPinHex: String,
+        headers: [String: String],
+        body: String,
+        timeoutMs: Int = 15_000
+    ) throws -> PinnedNodeHTTPResponse {
+        let hdrData = try JSONSerialization.data(withJSONObject: headers)
+        let hdrJSON = String(data: hdrData, encoding: .utf8) ?? "{}"
+        var err: NSError?
+        let raw = ObexcorePinnedNodeRequest(method, url, spkiPinHex, hdrJSON, body, timeoutMs, &err)
+        if let err {
+            throw err
+        }
+        return try parsePinnedNodeResponse(raw)
+    }
+
+    private static func parsePinnedNodeResponse(_ raw: String) throws -> PinnedNodeHTTPResponse {
+        guard let data = raw.data(using: .utf8),
+              let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "obex", code: 5, userInfo: [NSLocalizedDescriptionKey: "Invalid node transport response"])
+        }
+        return PinnedNodeHTTPResponse(
+            status: obj["status"] as? Int ?? 0,
+            body: obj["body"] as? String ?? "",
+            nextNonce: obj["nextNonce"] as? String ?? "",
+            serverMac: obj["serverMac"] as? String ?? "",
+            tlsCurve: obj["tlsCurve"] as? String ?? "",
+            tlsEkm: obj["tlsEkm"] as? String ?? ""
+        )
+    }
+
+    static func startPinnedNodeStream(
+        url: String,
+        spkiPinHex: String,
+        headers: [String: String],
+        onConnected: @escaping (String, String) -> Bool,
+        onEvent: @escaping (String, String, String) -> Void,
+        onError: @escaping (Bool, String) -> Void
+    ) throws -> ObexcoreStreamHandle {
+        let hdrData = try JSONSerialization.data(withJSONObject: headers)
+        let hdrJSON = String(data: hdrData, encoding: .utf8) ?? "{}"
+        let listener = SwiftStreamListener(onConnected: onConnected, onEvent: onEvent, onError: onError)
+        guard let handle = ObexcoreStartPinnedNodeStream(url, spkiPinHex, hdrJSON, listener) else {
+            throw NSError(domain: "obex", code: 6, userInfo: [NSLocalizedDescriptionKey: "Failed to start node stream"])
+        }
+        return handle
     }
 }

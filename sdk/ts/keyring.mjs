@@ -42,6 +42,14 @@ export function generateSigningKey(alg = "EdDSA") {
       publicPem: publicKey.export({ type: "spki", format: "pem" }).toString(),
     };
   }
+  if (alg === "ML-DSA-65") {
+    const { privateKey, publicKey } = generateKeyPairSync("ml-dsa-65");
+    return {
+      alg,
+      privatePem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+      publicPem: publicKey.export({ type: "spki", format: "pem" }).toString(),
+    };
+  }
   throw new Error(`obex: unsupported signing algorithm: ${alg}`);
 }
 
@@ -114,7 +122,7 @@ export class AEADKeyring {
 export class SigningKeyring {
   constructor(spec) {
     this.active = spec.active;
-    this.allowedAlgs = spec.allowedAlgs ?? ["HS256", "EdDSA", "ES256"];
+    this.allowedAlgs = spec.allowedAlgs ?? ["HS256", "EdDSA", "ES256", "ML-DSA-65"];
     this.keys = { ...spec.keys };
     if (!this.active || !this.keys[this.active]) {
       throw new Error("obex: signing keyring missing active key");
@@ -168,10 +176,25 @@ function signEntry(entry, msg) {
     return createHmac("sha256", key).update(msg).digest();
   }
   if (entry.alg === "EdDSA") {
-    return cryptoSign(null, msg, createPrivateKey(entry.privatePem));
+    const key = createPrivateKey(entry.privatePem);
+    if (key.asymmetricKeyType !== "ed25519") {
+      throw new Error("obex: key type mismatch for EdDSA");
+    }
+    return cryptoSign(null, msg, key);
   }
   if (entry.alg === "ES256") {
-    return cryptoSign("sha256", msg, { key: createPrivateKey(entry.privatePem), dsaEncoding: "ieee-p1363" });
+    const key = createPrivateKey(entry.privatePem);
+    if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+      throw new Error("obex: key type mismatch for ES256");
+    }
+    return cryptoSign("sha256", msg, { key, dsaEncoding: "ieee-p1363" });
+  }
+  if (entry.alg === "ML-DSA-65") {
+    const key = createPrivateKey(entry.privatePem);
+    if (key.asymmetricKeyType !== "ml-dsa-65") {
+      throw new Error("obex: key type mismatch for ML-DSA-65");
+    }
+    return cryptoSign(null, msg, key);
   }
   throw new Error(`obex: unsupported signing algorithm: ${entry.alg}`);
 }
@@ -182,10 +205,34 @@ function verifyEntry(entry, msg, sig) {
     return expected.length === sig.length && timingSafeEqual(expected, sig);
   }
   if (entry.alg === "EdDSA") {
-    return cryptoVerify(null, msg, createPublicKey(entry.publicPem), sig);
+    const key = createPublicKey(entry.publicPem);
+    if (key.asymmetricKeyType !== "ed25519") {
+      throw new Error("obex: key type mismatch for EdDSA");
+    }
+    if (sig.length !== 64) {
+      return false;
+    }
+    return cryptoVerify(null, msg, key, sig);
   }
   if (entry.alg === "ES256") {
-    return cryptoVerify("sha256", msg, { key: createPublicKey(entry.publicPem), dsaEncoding: "ieee-p1363" }, sig);
+    const key = createPublicKey(entry.publicPem);
+    if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+      throw new Error("obex: key type mismatch for ES256");
+    }
+    if (sig.length !== 64) {
+      return false;
+    }
+    return cryptoVerify("sha256", msg, { key, dsaEncoding: "ieee-p1363" }, sig);
+  }
+  if (entry.alg === "ML-DSA-65") {
+    const key = createPublicKey(entry.publicPem);
+    if (key.asymmetricKeyType !== "ml-dsa-65") {
+      throw new Error("obex: key type mismatch for ML-DSA-65");
+    }
+    if (sig.length !== 3309) {
+      return false;
+    }
+    return cryptoVerify(null, msg, key, sig);
   }
   throw new Error(`obex: unsupported signing algorithm: ${entry.alg}`);
 }

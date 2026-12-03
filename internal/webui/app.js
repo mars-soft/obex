@@ -30,10 +30,13 @@ function formatAlg(raw) {
   const m = {
     "ssh-rsa": "RSA", "rsa-2048": "RSA-2048", "rsa-4096": "RSA-4096",
     "ssh-ed25519": "Ed25519", "eddsa": "Ed25519", "ed25519": "Ed25519",
-    "ecdsa-p256": "ECDSA", "es256": "ECDSA", "wireguard": "WireGuard",
-    "wireguard-psk256": "WG-PSK", "aes-256-gcm": "AES-GCM", "aes-256-cbc": "AES-CBC",
+    "ecdsa-p256": "ECDSA", "es256": "ECDSA", "es384": "ECDSA-384", "es512": "ECDSA-521",
+    "wireguard": "WireGuard", "wireguard-psk256": "WG-PSK",
+    "aes-256-gcm": "AES-GCM", "aes-256-cbc": "AES-CBC",
     "xchacha20-poly1305": "XChaCha20", "hs256": "HMAC-256", "rs256": "RS256",
-    "x25519": "X25519", "x25519mlkem768": "PQ-Hybrid", "fernet": "Fernet",
+    "x25519": "X25519", "x25519mlkem768": "PQ-Hybrid", "mlkem768x25519-sha256": "PQ-Hybrid",
+    "ml-dsa-65": "ML-DSA-65", "ml-dsa-65-ssh": "ML-DSA-65",
+    "age-x25519": "Age-X25519", "age-x25519-pq": "Age-PQ", "fernet": "Fernet",
   };
   return m[(raw || "").toLowerCase()] || raw;
 }

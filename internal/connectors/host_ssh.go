@@ -13,7 +13,28 @@ type SSHHostConnector struct{}
 
 func (c *SSHHostConnector) Name() string { return "host-ssh" }
 
+func resolveSSHKeygenArgs(targetAlg string) (string, []string, error) {
+	switch strings.ToLower(strings.TrimSpace(targetAlg)) {
+	case "ssh-ed25519", "ed25519":
+		return "ed25519", []string{"-t", "ed25519"}, nil
+	case "ecdsa-sha2-nistp256", "ecdsa":
+		return "ecdsa", []string{"-t", "ecdsa", "-b", "256"}, nil
+	case "ecdsa-sha2-nistp384":
+		return "ecdsa", []string{"-t", "ecdsa", "-b", "384"}, nil
+	case "ecdsa-sha2-nistp521":
+		return "ecdsa", []string{"-t", "ecdsa", "-b", "521"}, nil
+	case "ml-dsa-65-ssh":
+		return "", nil, fmt.Errorf("obex: host-ssh does not support generating %q keys via OpenSSH ssh-keygen", targetAlg)
+	default:
+		return "", nil, fmt.Errorf("obex: host-ssh unsupported target algorithm %q (supported: ssh-ed25519, ecdsa-sha2-nistp256, ecdsa-sha2-nistp384, ecdsa-sha2-nistp521)", targetAlg)
+	}
+}
+
 func (c *SSHHostConnector) Stage(ctx context.Context, req SwapRequest) (PhaseResult, error) {
+	keyType, keygenFlags, err := resolveSSHKeygenArgs(req.TargetAlg)
+	if err != nil {
+		return PhaseResult{}, err
+	}
 	keyDir := req.Asset.Metadata["outputDir"]
 	if keyDir == "" {
 		home, _ := os.UserHomeDir()
@@ -23,11 +44,8 @@ func (c *SSHHostConnector) Stage(ctx context.Context, req SwapRequest) (PhaseRes
 	if req.DryRun {
 		return PhaseResult{Detail: fmt.Sprintf("dry-run generate %s key at %s and render PQ sshd drop-in", req.TargetAlg, keyPath)}, nil
 	}
-	keyType := "ed25519"
-	if strings.Contains(strings.ToLower(req.TargetAlg), "ecdsa") {
-		keyType = "ecdsa"
-	}
-	cmd := exec.CommandContext(ctx, "ssh-keygen", "-t", keyType, "-f", keyPath, "-N", "", "-C", "obex-"+req.NewKeyID)
+	args := append(keygenFlags, "-f", keyPath, "-N", "", "-C", "obex-"+req.NewKeyID)
+	cmd := exec.CommandContext(ctx, "ssh-keygen", args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return PhaseResult{}, fmt.Errorf("obex: ssh-keygen failed: %s", string(out))
 	}

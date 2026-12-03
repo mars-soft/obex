@@ -28,7 +28,7 @@ Everyone is worried about RSA and public-key encryption getting cracked — by q
 
 | What keeps you up at night | What Obex does in seconds |
 | --- | --- |
-| **"What if RSA or elliptic-curve encryption breaks tomorrow?"** | Flip **Incident Mode** (`RSA compromised` or `All public-key compromised`). Obex immediately re-plans your fleet and hot-swaps every managed signing key into quantum-resistant symmetric `HMAC-256` (`HS256`) with a signed audit trail. |
+| **"What if RSA or elliptic-curve encryption breaks tomorrow?"** | Flip **Incident Mode** (`Evict RSA+ECC` or `All public-key compromised`). Obex immediately re-plans your fleet and hot-swaps every managed signing key into NIST FIPS 204 `ML-DSA-65` or quantum-resistant symmetric `HMAC-256` (`HS256`) with a signed audit trail. |
 | **"I don't even know where all our keys and weak ciphers live."** | `obex discover` scans local hosts (OpenSSH, GPG, Tailscale), repositories (`*.obex-keyring.json`, `.env` schemas, hardcoded crypto calls), and cloud brokers — reporting only real, observed assets. |
 | **"Key rotations break production and log everyone out."** | Obex uses an atomic **4-phase hot-swap** (`Stage → Verify canary → Promote → Retire`). Old tokens stay valid during cutover, canary verification runs before promotion, and any error rolls back automatically. |
 | **"My laptop got stolen or a token leaked and I'm away from my desk."** | Open Obex on your phone, pass Face ID / Biometrics, and hit **Break Glass**. Pre-approved containment playbooks run **directly from your phone** using credentials locked in your phone's Secure Enclave / StrongBox — no server required. |
@@ -161,7 +161,7 @@ const { payload, keyId, alg } = kr.verify(token);
 
 ## Native iOS & Android Apps
 
-Both mobile apps share one Go security core (`pkg/obexcore`, compiled via `gomobile` into `Obexcore.xcframework` and `obexcore.aar`), talk to your node over post-quantum hybrid **TLS 1.3 (`X25519MLKEM768`)** with SPKI pinning, and keep your device identity and emergency vendor tokens locked inside hardware keystores.
+Both mobile apps share one Go 1.26 security core (`pkg/obexcore`, compiled via `gomobile` into `Obexcore.xcframework` and `obexcore.aar`), talk to your node over mandatory post-quantum **TLS 1.3 (`X25519MLKEM768`-only)** with SPKI pinning and hybrid `ES256+HS256` mutual HMAC authentication, and keep your device identity and emergency vendor tokens locked inside hardware keystores.
 
 ![Native iOS & Android Apps — Shared Go Core & Hardware Keystore](docs/images/obex-mobile-parity.png)
 
@@ -232,6 +232,7 @@ Built-in profiles cover day-to-day hardening and emergency crypto breaks — or 
 | --- | --- | --- |
 | `pq-hybrid-2026` | **Standard** | Upgrades RSA and legacy ciphers to `Ed25519`, `AES-256-GCM`, and post-quantum hybrid TLS (`X25519MLKEM768`). |
 | `rsa-evict-2026` | **RSA compromised** | Flags every RSA key and hardcoded RSA call across your fleet for immediate replacement. |
+| `pqc-evict-2026` | **RSA + ECC compromised** | Bans RSA, ECDSA, Ed25519, and classical X25519; migrates signing to NIST FIPS 204 `ML-DSA-65` and key exchange to `X25519MLKEM768`. |
 | `symmetric-lockdown` | **All public-key compromised** | Evicts RSA, ECDSA, and Ed25519 into quantum-resistant symmetric `HMAC-256` (`HS256`) and `AES-256-GCM`. |
 
 Gate pull requests in CI so weak crypto never creeps back in:
