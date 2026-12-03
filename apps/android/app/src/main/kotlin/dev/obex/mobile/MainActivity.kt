@@ -169,7 +169,7 @@ class MainActivity : Activity() {
             activity = this,
             onSwap = { ids, dryRun, forceAll -> triggerTargetedSwap(ids, dryRun, forceAll) },
             onCancelJob = { jobController.cancelActive() },
-            onOpenLastReport = { lastReport?.let { openSwapReport(it) } },
+            onOpenLastReport = { lastReport?.let { openSwapReport(it, animate = false) } },
             onCopyPath = { nodeActions.sendPath(it) },
             onOpenProtectionLevel = { openProtectionLevel() },
             onOpenBreakGlass = { openBreakGlass() },
@@ -220,6 +220,7 @@ class MainActivity : Activity() {
                 bottomMargin = d(36)
             })
         }
+        ObexTheme.applySystemBarInsets(this, frame, topBar, body, inventoryScreen.actionBar, toastPill)
         setContentView(frame)
     }
 
@@ -385,7 +386,7 @@ class MainActivity : Activity() {
                     inventoryScreen.setWhisper(summary)
                     if (openReportOnComplete || fail > 0) {
                         openReportOnComplete = false
-                        openSwapReport(r)
+                        openSwapReport(r, animate = true)
                     }
                 }
             },
@@ -406,10 +407,11 @@ class MainActivity : Activity() {
         nodeActions.syncPlaybooks { if (it) inventoryScreen.render(selectedProfile, lastItems) }
     }
 
-    private fun openSwapReport(rep: JSONObject) {
-        ObexSheet.showSwapReport(
+    private fun openSwapReport(rep: JSONObject, animate: Boolean) {
+        SwapReportSheet.show(
             activity = this,
             report = rep,
+            animate = animate,
             retryableIds = jobController.lastRetryableIds,
             onRotateTested = { ids -> triggerTargetedSwap(ids, dryRun = false, forceAll = false) },
             onRetryFailed = { ids -> triggerTargetedSwap(ids, dryRun = false, forceAll = false) }

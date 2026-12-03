@@ -5,10 +5,13 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -158,6 +161,38 @@ object ObexTheme {
         "age-x25519-pq" -> "Age-PQ"
         "fernet" -> "Fernet"
         else -> raw
+    }
+
+    fun applySystemBarInsets(
+        ctx: Context,
+        rootFrame: View,
+        topBar: View,
+        body: View,
+        actionBar: View,
+        toastPill: View
+    ) {
+        val baseTop = topBar.paddingTop
+        val baseBodyBottom = body.paddingBottom
+        val baseActionBottom = actionBar.paddingBottom
+        val baseToastMargin = dp(ctx, 36)
+        rootFrame.setOnApplyWindowInsetsListener { _, insets ->
+            val (topInset, bottomInset) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                bars.top to bars.bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetTop to insets.systemWindowInsetBottom
+            }
+            topBar.setPadding(topBar.paddingLeft, maxOf(baseTop, topInset + dp(ctx, 8)), topBar.paddingRight, topBar.paddingBottom)
+            body.setPadding(body.paddingLeft, body.paddingTop, body.paddingRight, baseBodyBottom + bottomInset)
+            actionBar.setPadding(actionBar.paddingLeft, actionBar.paddingTop, actionBar.paddingRight, baseActionBottom + bottomInset)
+            (toastPill.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.bottomMargin = baseToastMargin + bottomInset
+                toastPill.layoutParams = lp
+            }
+            insets
+        }
+        rootFrame.requestApplyInsets()
     }
 
     fun profileDisplayName(id: String): String = when (id) {

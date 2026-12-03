@@ -20,6 +20,8 @@ struct ContentView: View {
     @State private var whisperText = ""
     @State private var runningJob = false
     @State private var activeJobId = ""
+    @State private var lastReport: SwapReportModel?
+    @State private var openReportOnComplete = false
     @State private var playbookCount = 0
     @State private var armedPlaybookCount = 0
 
@@ -61,6 +63,7 @@ struct ContentView: View {
                         armedPlaybookCount: armedPlaybookCount,
                         onSwap: { ids, dryRun, forceAll in triggerSwap(ids: ids, dryRun: dryRun, forceAll: forceAll) },
                         onCancelJob: { Task { await cancelActiveJob() } },
+                        onOpenLastReport: { if let rep = lastReport { activeSheet = .swapReport(rep, animate: false) } },
                         onOpenProtectionLevel: { activeSheet = .incidentMode },
                         onOpenBreakGlass: { activeSheet = .breakGlass },
                         onCopyAgentBrief: { Task { await copyAgentBrief() } },
@@ -187,6 +190,13 @@ struct ContentView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.hidden)
 
+        case .swapReport(let rep, let anim):
+            SwapReportSheet(report: rep, animate: anim) { ids in
+                triggerSwap(ids: ids, dryRun: false, forceAll: false)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.hidden)
+
         case .asset(let item):
             AssetSheetView(
                 item: item,
@@ -271,6 +281,9 @@ struct ContentView: View {
             peersCount = data["peers"] as? Int ?? 1
             auditVerified = data["auditVerified"] as? Bool ?? false
             items = InventoryParser.parse(state: data)
+            if let rep = data["lastReport"] as? [String: Any] {
+                lastReport = SwapReportModel.parse(rep)
+            }
             if let job = data["activeJob"] as? [String: Any] {
                 applyJobUpdate(job)
             } else if runningJob {
@@ -287,11 +300,14 @@ struct ContentView: View {
         } else if type == "swap_complete" {
             runningJob = false
             activeJobId = ""
-            let dry = data["dryRun"] as? Bool ?? false
-            let ok = data["succeeded"] as? Int ?? 0
-            let fail = data["failed"] as? Int ?? 0
-            let label = dry ? "Test" : "Rotated"
-            whisperText = fail == 0 ? "\(label) · \(ok) passed" : "\(label) · \(ok) ok · \(fail) failed"
+            let rep = SwapReportModel.parse(data)
+            lastReport = rep
+            let label = rep.dryRun ? "Test" : "Rotated"
+            whisperText = rep.failed == 0 ? "\(label) · \(rep.succeeded) passed · Details ›" : "\(label) · \(rep.succeeded) ok · \(rep.failed) failed · Details ›"
+            if openReportOnComplete || rep.failed > 0 {
+                openReportOnComplete = false
+                activeSheet = .swapReport(rep, animate: true)
+            }
         }
     }
 
@@ -362,6 +378,7 @@ struct ContentView: View {
 
     private func runSwap(ids: [String], dryRun: Bool, forceAll: Bool) async {
         guard let active = node, let c = client else { return }
+        openReportOnComplete = true
         do {
             let res = try await c.signedPost(
                 action: "swap",
