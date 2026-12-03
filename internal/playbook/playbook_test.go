@@ -112,6 +112,8 @@ func TestAllStarterTemplatesValidate(t *testing.T) {
 		"branch_id":             "br-main",
 		"role_name":             "app_user",
 		"env_key":               "APP_SECRET",
+		"recipient_name":        "BACKUP_AGE_RECIPIENT",
+		"host":                  "prod-vps-1",
 		"provider":              "stripe",
 		"portal_url":            "https://dashboard.stripe.com/apikeys",
 	}
@@ -334,3 +336,85 @@ func TestStoreApprovalGateAndDualKeyExecution(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestPQCStarterTemplates(t *testing.T) {
+	catalogByName := map[string]StarterInfo{}
+	for _, info := range StarterCatalog() {
+		catalogByName[info.Name] = info
+	}
+	for _, want := range []string{"doppler-age-pq-backup", "pqc-ssh-kex-hardening"} {
+		info, ok := catalogByName[want]
+		if !ok {
+			t.Fatalf("StarterCatalog missing %q", want)
+		}
+		if info.Scenario != ScenarioCryptoBreak || info.Tier != TierPortalChecklist {
+			t.Fatalf("starter %q has scenario=%q tier=%q, want crypto-break/portal-checklist", want, info.Scenario, info.Tier)
+		}
+	}
+
+	agePB, err := BuildStarterPlaybook("doppler-age-pq-backup", map[string]string{
+		"id":             "upgrade-backup-age-pq",
+		"project":        "infra",
+		"config":         "prd",
+		"secret_name":    "BACKUP_AGE_PRIVATE_KEY",
+		"recipient_name": "BACKUP_AGE_RECIPIENT",
+	})
+	if err != nil {
+		t.Fatalf("BuildStarterPlaybook(doppler-age-pq-backup): %v", err)
+	}
+	if errs := Validate(agePB); len(errs) != 0 {
+		t.Fatalf("doppler-age-pq-backup failed validation: %v", errs)
+	}
+	if agePB.Scenario != ScenarioCryptoBreak || agePB.Tier != TierPortalChecklist || len(agePB.Steps) != 1 || agePB.Steps[0].Provider != "doppler" {
+		t.Fatalf("unexpected doppler-age-pq-backup structure: %+v", agePB)
+	}
+	ageChecklist := strings.Join(agePB.Steps[0].Checklist, "\n")
+	for _, needle := range []string{"age v1.4.0+", "AGE-SECRET-KEY-PQ-1", "age1pq1", "BACKUP_AGE_PRIVATE_KEY", "BACKUP_AGE_RECIPIENT", "infra/prd"} {
+		if !strings.Contains(ageChecklist, needle) {
+			t.Fatalf("doppler-age-pq-backup checklist missing %q", needle)
+		}
+	}
+	if strings.Contains(ageChecklist, "{{vars.") {
+		t.Fatalf("doppler-age-pq-backup checklist still contains raw template syntax: %s", ageChecklist)
+	}
+	if unresolvedAge, _ := BuildStarterPlaybook("doppler-age-pq-backup", map[string]string{"id": "bad-age"}); len(Validate(unresolvedAge)) == 0 {
+		t.Fatal("expected doppler-age-pq-backup without project to fail validation")
+	}
+
+	sshPB, err := BuildStarterPlaybook("pqc-ssh-kex-hardening", map[string]string{
+		"id":   "harden-ssh-prod-1",
+		"host": "prod-1",
+	})
+	if err != nil {
+		t.Fatalf("BuildStarterPlaybook(pqc-ssh-kex-hardening): %v", err)
+	}
+	if errs := Validate(sshPB); len(errs) != 0 {
+		t.Fatalf("pqc-ssh-kex-hardening failed validation: %v", errs)
+	}
+	if sshPB.Scenario != ScenarioCryptoBreak || sshPB.Tier != TierPortalChecklist || len(sshPB.Steps) != 1 || sshPB.Steps[0].Provider != "hetzner" {
+		t.Fatalf("unexpected pqc-ssh-kex-hardening structure: %+v", sshPB)
+	}
+	sshChecklist := strings.Join(sshPB.Steps[0].Checklist, "\n")
+	for _, needle := range []string{"mlkem768x25519-sha256", "sntrup761x25519-sha512@openssh.com", "sshd -t", "ssh-rsa", "tailnet", "prod-1"} {
+		if !strings.Contains(sshChecklist, needle) {
+			t.Fatalf("pqc-ssh-kex-hardening checklist missing %q", needle)
+		}
+	}
+	if strings.Contains(sshChecklist, "{{vars.") {
+		t.Fatalf("pqc-ssh-kex-hardening checklist still contains raw template syntax: %s", sshChecklist)
+	}
+	awsSSH, err := BuildStarterPlaybook("pqc-ssh-kex-hardening", map[string]string{
+		"id":       "harden-ssh-aws-1",
+		"host":     "aws-1",
+		"provider": "aws",
+	})
+	if err != nil || len(Validate(awsSSH)) != 0 {
+		t.Fatalf("pqc-ssh-kex-hardening with aws provider failed: err=%v errs=%v", err, Validate(awsSSH))
+	}
+	if strings.Contains(awsSSH.Steps[0].PortalURL, "hetzner") {
+		t.Fatalf("expected aws provider portalUrl override, got %q", awsSSH.Steps[0].PortalURL)
+	}
+	if unresolvedSSH, _ := BuildStarterPlaybook("pqc-ssh-kex-hardening", map[string]string{"id": "bad-ssh"}); len(Validate(unresolvedSSH)) == 0 {
+		t.Fatal("expected pqc-ssh-kex-hardening without host to fail validation")
+	}
+}

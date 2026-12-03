@@ -48,3 +48,23 @@ Call **`obex_audit_coverage`** (or CLI `obex playbook audit`). Confirm there are
 2. Any **warnings** reported by `obex_audit_coverage` (for example, encryption secrets without a version var, or Doppler secrets that require a Fly/Vercel restart step).
 3. Exact `credentialRef` tokens to add in **Obex Mobile -> Phone Token Vault** (with least-privilege scopes from `obex_list_providers`).
 4. Approval commands (`obex playbook approve <id>`) or instruction to tap **Approve SHA-256 hash** and **Test preflight (dry run)** on the phone.
+
+## Post-Quantum Eviction Workflow (`pqc-evict-2026` / `v0.2.0`)
+
+Use this sequence when migrating away from RSA, ECDSA, Ed25519, and classical X25519 under the `pqc-evict-2026` (or `symmetric-lockdown`) profile:
+
+1. **Discover & plan PQ eviction:**
+   Run `obex discover` followed by `obex plan -profile pqc-evict-2026` (or `obex plan -profile symmetric-lockdown`) to identify every non-compliant signing, KEX, and backup asset across repos, hosts, Doppler, and 1Password.
+2. **Keyring swap (`ML-DSA-65` / `HS256`):**
+   Preview managed `*.obex-keyring.json` rotations with `obex swap -profile pqc-evict-2026` (dry-run by default), then run `obex swap -profile pqc-evict-2026 -dry-run=false` (optionally scoped with `-scope` or `-asset`, or `-profile symmetric-lockdown` for `HS256`). Because `obex swap -dry-run=false` stages, verifies a canary, promotes, and immediately retires the old key in one pass, coordinate rollout windows or preserve/drain in-flight tokens before retiring keys on multi-node services.
+3. **Pre-rotation prerequisite check for PQ `age` backups (`age-x25519` -> `age-x25519-pq`):**
+   Use the `doppler-age-pq-backup` starter playbook and follow this exact order **before** rotating backup secrets:
+   - Verify target hosts and bootstrap/backup scripts install checksum-pinned **`age v1.4.0+`** (PQ by default; distro `apt` packages are often pre-PQ and fail to decrypt PQ archives).
+   - Verify repo credential format probes and CI gates accept `AGE-SECRET-KEY-PQ-1...` secret identities and `age1pq1...` recipients.
+   - Generate the new PQ identity with `age-keygen` (`v1.4.0+`), store it in your password vault alongside the legacy identity until old backups expire, and update Doppler secret + recipient vars.
+   - Redeploy backup units, run a backup + restore verification drill, and re-encrypt or expire legacy X25519 archives.
+4. **OpenSSH & vendor-locked keys:**
+   - Use `pqc-ssh-kex-hardening` to pin OpenSSH hybrid PQ `KexAlgorithms` (`mlkem768x25519-sha256`, `sntrup761x25519-sha512@openssh.com`) on hosts and clients, validate with `sshd -t`, prune legacy `ssh-rsa` / `ecdsa` keys, and restrict SSH to private tailnet/admin CIDRs.
+   - Use `portal-locked-checklist` for vendor-locked RSA/ECC credentials (Apple `.p8`/certs, Google Cloud/Play Console, Android keystores).
+5. **Obex Node <-> Mobile PQ hardening:**
+   Re-pair mobile clients on `v0.2.0+` to enroll `ES256+HS256` mutual HMAC over `X25519MLKEM768`-only TLS 1.3, verify command signing works, then set `OBEX_REQUIRE_PQ_AUTH=1` on the node to reject classical-only pairings and commands.
