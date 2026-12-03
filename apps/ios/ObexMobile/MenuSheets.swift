@@ -67,20 +67,21 @@ struct OverflowMenuSheet: View {
                     }
                     if isPaired {
                         ObexDivider()
-                        menuRow("Copy fix list for AI") {
-                            dismiss(); onCopyAgentBrief()
-                        }
-                        ObexDivider()
-                        menuRow("Rescan computer & code") {
-                            dismiss(); onRescan()
-                        }
-                        ObexDivider()
                         menuRow("Connection status", value: connectionLabel) {
                             dismiss(); onNodeStatus()
                         }
                         ObexDivider()
                         menuRow("Switch computer") {
                             dismiss(); onChangeNode()
+                        }
+                        Spacer().frame(height: 10)
+                        ObexDivider()
+                        menuRow("Rescan computer & code", showChevron: false) {
+                            dismiss(); onRescan()
+                        }
+                        ObexDivider()
+                        menuRow("Copy fix list for AI", showChevron: false) {
+                            dismiss(); onCopyAgentBrief()
                         }
                         ObexDivider()
                         menuRow(

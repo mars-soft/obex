@@ -58,20 +58,21 @@ object ObexSheet {
                 it.dismiss(); onVault()
             })
             box.addView(ObexTheme.divider(activity))
-            box.addView(menuActionRow(activity, "Copy fix list for AI", "", ObexTheme.ink, ObexTheme.inkDim, true) {
-                it.dismiss(); onCopyAgentBrief()
-            })
-            box.addView(ObexTheme.divider(activity))
-            box.addView(menuActionRow(activity, "Rescan computer & code", "", ObexTheme.ink, ObexTheme.inkDim, true) {
-                it.dismiss(); onDiscover()
-            })
-            box.addView(ObexTheme.divider(activity))
             box.addView(menuActionRow(activity, "Connection status", connectionLabel, ObexTheme.ink, ObexTheme.inkDim, true) {
                 it.dismiss(); onStatus()
             })
             box.addView(ObexTheme.divider(activity))
             box.addView(menuActionRow(activity, "Switch computer", "", ObexTheme.ink, ObexTheme.inkDim, true) {
                 it.dismiss(); onChangeNode()
+            })
+            box.addView(View(activity), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, d(10)))
+            box.addView(ObexTheme.divider(activity))
+            box.addView(menuActionRow(activity, "Rescan computer & code", "", ObexTheme.ink, ObexTheme.inkDim, false) {
+                it.dismiss(); onDiscover()
+            })
+            box.addView(ObexTheme.divider(activity))
+            box.addView(menuActionRow(activity, "Copy fix list for AI", "", ObexTheme.ink, ObexTheme.inkDim, false) {
+                it.dismiss(); onCopyAgentBrief()
             })
             box.addView(ObexTheme.divider(activity))
             val unpairRow = menuActionRow(activity, "Disconnect computer", "", ObexTheme.ember, ObexTheme.ember, false) { dlg ->
