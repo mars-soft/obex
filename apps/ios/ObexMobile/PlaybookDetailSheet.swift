@@ -11,7 +11,9 @@ struct PlaybookDetailSheet: View {
     @State private var stepStatus: [String: (String, String)] = [:]
     @State private var runResult = ""
     @State private var runResultColor: Color = ObexTheme.live
+    @State private var runResultTint: Color = ObexTheme.surfaceMuted
     @State private var running = false
+    @State private var runningDryRun = false
     @State private var pinnedLocal = false
 
     private var canonicalObj: [String: Any] {
@@ -49,7 +51,7 @@ struct PlaybookDetailSheet: View {
                         .buttonStyle(.plain)
                 }
 
-                Text("\(item.summary.scenario)  ·  sha256:\(item.summary.canonicalSha256.prefix(12))  ·  \(pinnedLocal ? "LOCKED ON PHONE" : "NOT LOCKED YET")")
+                Text("\(item.summary.scenario.replacingOccurrences(of: "-", with: " "))  ·  \(pinnedLocal ? "LOCKED ON PHONE" : "NOT LOCKED YET")")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(pinnedLocal ? ObexTheme.live : ObexTheme.warn)
                     .padding(.top, 3)
@@ -75,9 +77,14 @@ struct PlaybookDetailSheet: View {
 
                 if !runResult.isEmpty {
                     Text(runResult)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(runResultColor)
-                        .padding(.bottom, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(runResultTint)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .padding(.bottom, 10)
                 }
 
                 ScrollView {
@@ -115,7 +122,7 @@ struct PlaybookDetailSheet: View {
                         }
                     } else if item.summary.tier == "phone-direct" {
                         ObexCTAButton(
-                            title: "Run kill-switch now",
+                            title: (running && !runningDryRun) ? "Running…" : "Run kill-switch now",
                             fill: ObexTheme.ember,
                             foreground: ObexTheme.ink,
                             disabled: running
@@ -125,7 +132,7 @@ struct PlaybookDetailSheet: View {
                     }
 
                     ObexCTAButton(
-                        title: "Test safely (dry run)",
+                        title: (running && runningDryRun) ? "Testing…" : "Test safely (dry run)",
                         fill: ObexTheme.surfaceMuted,
                         foreground: ObexTheme.ink,
                         disabled: running
@@ -147,58 +154,75 @@ struct PlaybookDetailSheet: View {
         let sid = st["id"] as? String ?? "step-\(idx)"
         let action = st["action"] as? String ?? ""
         let statusPair = stepStatus[sid]
+        let checklist = st["checklist"] as? [String] ?? []
 
         return VStack(alignment: .leading, spacing: 3) {
-            Text("\(idx + 1). \(st["name"] as? String ?? sid)  (\(st["provider"] as? String ?? ""))")
+            Text("\(idx + 1). \(st["name"] as? String ?? sid)")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(ObexTheme.ink)
 
-            Text(stepTargetLine(st, action: action))
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(ObexTheme.inkMute)
+            Text(plainStepDescription(st, action: action))
+                .font(.system(size: 12))
+                .foregroundStyle(ObexTheme.inkDim)
 
-            if let body = st["body"] as? String, !body.isEmpty {
-                Text("body: \(body)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(ObexTheme.inkDim)
+            ForEach(Array(checklist.enumerated()), id: \.offset) { _, line in
+                if !line.isEmpty {
+                    Text("• \(line)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(ObexTheme.inkMute)
+                        .padding(.leading, 8)
+                }
             }
-            if let headers = st["headers"] as? [String: Any], !headers.isEmpty {
-                let formatted = headers.map { ($0.key, String(describing: $0.value)) }
-                    .sorted { $0.0 < $1.0 }
-                    .map { "\($0.0): \($0.1)" }
-                    .joined(separator: ", ")
-                Text("headers: \(formatted)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(ObexTheme.inkDim)
-            }
-            if let dryUrl = st["dryRunUrl"] as? String, !dryUrl.isEmpty {
-                let dm = (st["dryRunMethod"] as? String)?.isEmpty == false ? (st["dryRunMethod"] as? String ?? "GET") : "GET"
-                Text("dry-run: \(dm) \(dryUrl)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(ObexTheme.inkMute)
-            }
+
+            Text(formattedStatus(statusPair))
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(colorForStatus(statusPair?.0))
+                .padding(.top, 2)
+
             if action == "portal.checklist", let purl = st["portalUrl"] as? String, let u = URL(string: purl), purl.hasPrefix("https://") {
-                Link("Open vendor portal ↗", destination: u)
+                Link("Open website to revoke ↗", destination: u)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(ObexTheme.live)
                     .padding(.top, 2)
             }
-            Text(statusPair.map { "\($0.0) · \($0.1)" } ?? "Ready")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(colorForStatus(statusPair?.0))
-                .padding(.top, 1)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
     }
 
-    private func stepTargetLine(_ st: [String: Any], action: String) -> String {
+    private func plainStepDescription(_ st: [String: Any], action: String) -> String {
+        let rawProv = st["provider"] as? String ?? ""
+        let prov = rawProv.prefix(1).uppercased() + rawProv.dropFirst()
         switch action {
-        case "portal.checklist": return st["portalUrl"] as? String ?? ""
         case "generate.secret":
             let gen = st["generate"] as? [String: Any]
-            return "CSPRNG \(gen?["bytes"] as? Int ?? 32) bytes on device"
+            let kind = gen?["kind"] as? String ?? ""
+            let bytes = gen?["bytes"] as? Int ?? 32
+            if kind == "version-tag" {
+                return "Creates a fresh version tag on this phone to track the replacement key."
+            }
+            return "Creates a brand-new random \(bytes * 8)-bit key directly on this phone."
+        case "portal.checklist":
+            return "Opens \(prov) in your browser so you can revoke access manually."
         default:
-            return "\(st["method"] as? String ?? "") \(st["url"] as? String ?? "")"
+            let method = st["method"] as? String ?? "POST"
+            let rawUrl = st["url"] as? String ?? ""
+            if let host = URL(string: rawUrl)?.host, !host.isEmpty {
+                return "Sends HTTPS \(method) to \(host) directly from this phone."
+            }
+            return "Sends an authenticated HTTPS request to \(prov) from this phone."
+        }
+    }
+
+    private func formattedStatus(_ statusPair: (String, String)?) -> String {
+        guard let (code, msg) = statusPair else { return "Not run yet" }
+        switch code {
+        case "QUEUED": return "Queued…"
+        case "RUNNING": return "● Running…"
+        case "SKIPPED": return "Skipped"
+        case "OK": return "✓ Done · \(msg)"
+        case "FAILED": return "! Failed · \(msg)"
+        case "PORTAL": return "→ Manual step · \(msg)"
+        default: return msg.isEmpty ? code : "\(code) · \(msg)"
         }
     }
 
@@ -207,7 +231,7 @@ struct PlaybookDetailSheet: View {
         case "OK": return ObexTheme.live
         case "FAILED": return ObexTheme.ember
         case "PORTAL", "RUNNING": return ObexTheme.warn
-        default: return ObexTheme.inkDim
+        default: return ObexTheme.inkMute
         }
     }
 
@@ -216,42 +240,86 @@ struct PlaybookDetailSheet: View {
             _ = try await VaultStore.shared.authenticate(reason: "Lock \(item.summary.name) (\(item.summary.canonicalSha256.prefix(12)))")
             VaultStore.shared.approvePlaybookLocally(playbookId: item.summary.id, canonicalSha256: item.summary.canonicalSha256)
             pinnedLocal = true
+            runResultColor = ObexTheme.live
+            runResultTint = ObexTheme.surfaceMuted
+            runResult = "✓ Locked on phone — syncing approval to computer…"
             let (nodeOK, nodeMsg) = await onApproveOnNode(item.summary.id, item.summary.canonicalSha256)
             runResultColor = nodeOK ? ObexTheme.live : ObexTheme.warn
-            runResult = nodeOK ? "Locked on phone & computer" : "Locked on phone · \(nodeMsg)"
+            runResultTint = nodeOK ? ObexTheme.surfaceMuted : ObexTheme.warnTint
+            runResult = nodeOK ? "✓ Locked on phone & computer — ready to run anytime" : "✓ Locked on phone · \(nodeMsg)"
             onRefresh()
         } catch {
             runResultColor = ObexTheme.ember
-            runResult = error.localizedDescription
+            runResultTint = ObexTheme.emberTint
+            runResult = "! \(error.localizedDescription)"
         }
     }
 
     private func execute(dryRun: Bool) async {
         running = true
+        runningDryRun = dryRun
         defer { running = false }
+        let total = stepsArray.count
+        let stepWord = total == 1 ? "step" : "steps"
+        let refs = item.summary.requiredCredRefs
         let reason = dryRun ? "Unlock tokens to test \(item.summary.name)" : "Run kill-switch: \(item.summary.name)"
         do {
-            let authCtx = try await VaultStore.shared.authenticate(reason: reason)
-            let refs = item.summary.requiredCredRefs
+            let authCtx = (!dryRun || !refs.isEmpty) ? try await VaultStore.shared.authenticate(reason: reason) : nil
+            runResultColor = ObexTheme.warn
+            runResultTint = ObexTheme.warnTint
+            runResult = dryRun ? "● Testing \(total) \(stepWord)…" : "● Running \(total) \(stepWord)…"
+            let ids = stepsArray.enumerated().map { $0.element["id"] as? String ?? "step-\($0.offset)" }
+            for (idx, sid) in ids.enumerated() {
+                stepStatus[sid] = (idx == 0 ? "RUNNING" : "QUEUED", "")
+            }
+
             let pin = dryRun ? "" : VaultStore.shared.localApprovedSha(playbookId: item.summary.id)
             let wrapper = item.wrapperJSON
-            let (ok, lastErr) = try await Task.detached(priority: .userInitiated) {
-                let creds = try VaultStore.shared.decryptAll(refs: refs, authContext: authCtx, reason: reason)
-                return ObexCoreBridge.executePlaybook(wrapperJSON: wrapper, pinnedSha: pin, dryRun: dryRun, creds: creds) { upd in
-                    Task { @MainActor in
-                        stepStatus[upd.stepId] = (upd.status, upd.message)
+            let (ok, lastErr, updates) = try await Task.detached(priority: .userInitiated) {
+                let creds: [String: (VaultCredMeta, VaultSecret)] = try {
+                    if let ctx = authCtx, !refs.isEmpty {
+                        return try VaultStore.shared.decryptAll(refs: refs, authContext: ctx, reason: reason)
+                    }
+                    return [:]
+                }()
+                var recorded: [(String, String, String)] = []
+                let (execOk, execErr) = ObexCoreBridge.executePlaybook(wrapperJSON: wrapper, pinnedSha: pin, dryRun: dryRun, creds: creds) { upd in
+                    if upd.status != "RUNNING" {
+                        recorded.append((upd.stepId, upd.status, upd.message))
                     }
                 }
+                return (execOk, execErr, recorded)
             }.value
+
+            var seen = Set<String>()
+            for (idx, upd) in updates.enumerated() {
+                try? await Task.sleep(nanoseconds: 260_000_000)
+                seen.insert(upd.0)
+                stepStatus[upd.0] = (upd.1, upd.2)
+                if idx + 1 < updates.count {
+                    stepStatus[updates[idx + 1].0] = ("RUNNING", "")
+                }
+            }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            for sid in ids where !seen.contains(sid) {
+                stepStatus[sid] = ("SKIPPED", "")
+            }
+
             runResultColor = ok ? ObexTheme.live : ObexTheme.ember
+            runResultTint = ok ? ObexTheme.surfaceMuted : ObexTheme.emberTint
             if dryRun {
-                runResult = ok ? "Dry run passed" : (lastErr.isEmpty ? "Dry run found issues" : "Dry run failed: \(lastErr)")
+                runResult = ok
+                    ? "✓ Test passed — \(total) of \(total) \(stepWord) verified"
+                    : (lastErr.isEmpty ? "! Test found issues" : "! Test failed: \(lastErr)")
             } else {
-                runResult = ok ? "Kill-switch completed" : (lastErr.isEmpty ? "Stopped on error" : lastErr)
+                runResult = ok
+                    ? "✓ Kill-switch completed — \(total) \(stepWord) finished"
+                    : (lastErr.isEmpty ? "! Kill-switch stopped on error" : "! \(lastErr)")
             }
         } catch {
             runResultColor = ObexTheme.ember
-            runResult = error.localizedDescription
+            runResultTint = ObexTheme.emberTint
+            runResult = "! \(error.localizedDescription)"
         }
     }
 }

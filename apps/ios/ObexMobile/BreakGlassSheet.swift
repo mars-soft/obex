@@ -18,6 +18,8 @@ struct BreakGlassSheet: View {
     @State private var pendingOpenVault = false
     @State private var selected: InspectedPlaybook?
     @State private var syncBanner = ""
+    @State private var syncBannerColor: Color = ObexTheme.live
+    @State private var syncing = false
 
     var body: some View {
         ObexSheetContainer {
@@ -46,9 +48,14 @@ struct BreakGlassSheet: View {
 
                 if !syncBanner.isEmpty {
                     Text(syncBanner)
-                        .font(.system(size: 12))
-                        .foregroundStyle(ObexTheme.live)
-                        .padding(.bottom, 8)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(syncBannerColor)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(ObexTheme.surfaceMuted)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .padding(.bottom, 10)
                 }
 
                 ScrollView {
@@ -71,21 +78,12 @@ struct BreakGlassSheet: View {
 
                 VStack(spacing: 8) {
                     ObexCTAButton(
-                        title: "Sync from computer",
+                        title: syncing ? "Syncing…" : "Sync from computer",
                         fill: ObexTheme.ink,
-                        foreground: ObexTheme.inkDark
+                        foreground: ObexTheme.inkDark,
+                        disabled: syncing
                     ) {
-                        Task {
-                            let ok = await onSyncFromNode()
-                            reload()
-                            if ok && !playbooks.isEmpty {
-                                syncBanner = "Synced \(playbooks.count) kill-\(playbooks.count == 1 ? "switch" : "switches")"
-                            } else if ok {
-                                syncBanner = "Connected — no kill-switches created on computer yet"
-                            } else {
-                                syncBanner = "Offline — showing saved kill-switches"
-                            }
-                        }
+                        Task { await performSync(userInitiated: true) }
                     }
 
                     ObexCTAButton(
@@ -171,6 +169,36 @@ struct BreakGlassSheet: View {
                     .font(.system(size: 12))
                     .foregroundStyle(ObexTheme.inkDim)
             }
+        }
+    }
+
+    private func performSync(userInitiated: Bool) async {
+        guard !syncing else { return }
+        syncing = true
+        let startedAt = Date()
+        if userInitiated {
+            syncBannerColor = ObexTheme.warn
+            syncBanner = "● Syncing kill-switches from computer…"
+        }
+        let ok = await onSyncFromNode()
+        if userInitiated {
+            let elapsed = Date().timeIntervalSince(startedAt)
+            if elapsed < 0.26 {
+                try? await Task.sleep(nanoseconds: UInt64((0.26 - elapsed) * 1_000_000_000))
+            }
+        }
+        syncing = false
+        reload()
+        let nowStr = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+        if ok && !playbooks.isEmpty {
+            syncBannerColor = ObexTheme.live
+            syncBanner = "✓ Synced \(playbooks.count) kill-\(playbooks.count == 1 ? "switch" : "switches") · \(nowStr)"
+        } else if ok {
+            syncBannerColor = ObexTheme.inkDim
+            syncBanner = "Connected — no kill-switches created on computer yet"
+        } else {
+            syncBannerColor = ObexTheme.ember
+            syncBanner = "! Offline — showing \(playbooks.count) saved on phone"
         }
     }
 

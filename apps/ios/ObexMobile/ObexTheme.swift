@@ -74,6 +74,15 @@ struct ObexDivider: View {
     }
 }
 
+struct ObexPressButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.975 : 1.0)
+            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+    }
+}
+
 struct ObexCTAButton: View {
     let title: String
     let fill: Color
@@ -95,7 +104,7 @@ struct ObexCTAButton: View {
                 .background(disabled ? ObexTheme.surfaceMuted : fill)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ObexPressButtonStyle())
         .disabled(disabled)
     }
 }
