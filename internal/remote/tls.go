@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -15,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -106,7 +108,7 @@ func LoadOrCreatePinnedTLS(stateDir string, hosts []string) (*PinnedTLS, error) 
 	tlsCfg := &tls.Config{
 		MinVersion:       tls.VersionTLS13,
 		GetCertificate:   holder.getCertificate,
-		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519},
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
 	}
 	return &PinnedTLS{
 		Config:      tlsCfg,
@@ -115,16 +117,36 @@ func LoadOrCreatePinnedTLS(stateDir string, hosts []string) (*PinnedTLS, error) 
 	}, nil
 }
 
+const TLSChannelBindingLabel = "EXPORTER-obex-channel-v1"
+
+func ExportTLSChannelBinding(cs *tls.ConnectionState) (string, error) {
+	if cs == nil {
+		return "", nil
+	}
+	raw, err := cs.ExportKeyingMaterial(TLSChannelBindingLabel, nil, 32)
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw), nil
+}
+
 func SPKIPin(cert *x509.Certificate) string {
 	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
 	return hex.EncodeToString(sum[:])
 }
 
 func PinnedClientTLSConfig(expectedPinHex string) *tls.Config {
+	wantPin := strings.ToLower(strings.TrimSpace(expectedPinHex))
 	return &tls.Config{
 		MinVersion:         tls.VersionTLS13,
 		InsecureSkipVerify: true,
-		CurvePreferences:   []tls.CurveID{tls.X25519MLKEM768, tls.X25519},
+		CurvePreferences:   []tls.CurveID{tls.X25519MLKEM768},
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if cs.Version != tls.VersionTLS13 || cs.CurveID != tls.X25519MLKEM768 {
+				return fmt.Errorf("obex: PQ TLS 1.3 X25519MLKEM768 required, got version=%x curve=%s", cs.Version, cs.CurveID)
+			}
+			return nil
+		},
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			if len(rawCerts) == 0 {
 				return fmt.Errorf("obex: server presented no certificate")
@@ -134,8 +156,8 @@ func PinnedClientTLSConfig(expectedPinHex string) *tls.Config {
 				return err
 			}
 			actual := SPKIPin(cert)
-			if actual != expectedPinHex {
-				return fmt.Errorf("obex: server SPKI pin mismatch: got %s want %s", actual, expectedPinHex)
+			if wantPin == "" || subtle.ConstantTimeCompare([]byte(actual), []byte(wantPin)) != 1 {
+				return fmt.Errorf("obex: server SPKI pin mismatch: got %s want %s", actual, wantPin)
 			}
 			return nil
 		},

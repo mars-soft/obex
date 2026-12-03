@@ -28,24 +28,54 @@ type repoRule struct {
 
 var defaultRepoRules = []repoRule{
 	{
-		name:      "RS256 JWT",
-		purpose:   "RSA JWT signing reference — switch to Ed25519 / ES256",
-		impact:    "Update JWT signing/verification algorithm in listed files.",
-		slot:      "sign.software",
-		alg:       "RS256",
+		name:      "ECDH / X25519 KEX",
+		purpose:   "Classical ECDH/X25519 key exchange — migrate to X25519MLKEM768",
+		impact:    "Replace classical ECDH and X25519 key exchange calls with hybrid ML-KEM (X25519MLKEM768).",
+		slot:      "kex",
+		alg:       "x25519",
 		readiness: inventory.ReadinessNeedsRefactor,
 		connector: "keyring-file",
-		pattern:   regexp.MustCompile(`\b(RS256|RS384|RS512|PS256|RSA-SHA256|RSASSA-PKCS1-v1_5)\b`),
+		pattern:   regexp.MustCompile(`(?i)(openssl\s+genpkey[^\n]*\bx25519\b|generateKeyPairSync\([^)]*['"]x25519['"]|createECDH\(|\becdh\.(P256|P384|P521|X25519)\b)`),
 	},
 	{
 		name:      "RSA keygen",
-		purpose:   "RSA key/cert generation command — switch to Ed25519",
+		purpose:   "RSA key/cert generation command — switch to ML-DSA-65 or PQ-safe symmetric",
 		impact:    "Update keygen commands in listed files.",
 		slot:      "sign.tls",
 		alg:       "rsa-2048",
 		readiness: inventory.ReadinessNeedsRefactor,
 		connector: "keyring-file",
-		pattern:   regexp.MustCompile(`(openssl\s+(genrsa|req[^\n]*rsa:\d+|genpkey[^\n]*RSA)|generateKeyPairSync\([^)]*['"]rsa['"])`),
+		pattern:   regexp.MustCompile(`(?i)(openssl\s+(genrsa|req[^\n]*rsa:\d+|genpkey[^\n]*\brsa\b)|generateKeyPairSync\([^)]*['"]rsa['"])`),
+	},
+	{
+		name:      "ECC keygen",
+		purpose:   "Elliptic-curve keygen reference — migrate to ML-DSA-65",
+		impact:    "Replace ECC keygen calls with ML-DSA-65.",
+		slot:      "sign.tls",
+		alg:       "ecdsa-p256",
+		readiness: inventory.ReadinessNeedsRefactor,
+		connector: "keyring-file",
+		pattern:   regexp.MustCompile(`(?i)(openssl\s+(ecparam|genpkey[^\n]*\b(ec|ed25519|ed448)\b)|generateKeyPairSync\([^)]*['"](ec|ed25519|ed448)['"])`),
+	},
+	{
+		name:      "RS256 JWT",
+		purpose:   "RSA JWT signing reference — switch to ML-DSA-65 or HS256",
+		impact:    "Update JWT signing/verification algorithm in listed files.",
+		slot:      "sign.software",
+		alg:       "RS256",
+		readiness: inventory.ReadinessNeedsRefactor,
+		connector: "keyring-file",
+		pattern:   regexp.MustCompile(`\b(RS256|RS384|RS512|PS256|PS384|PS512|RSA-SHA256|RSASSA-PKCS1-v1_5)\b`),
+	},
+	{
+		name:      "ECC signing",
+		purpose:   "Elliptic-curve signing reference — migrate to ML-DSA-65 or HS256",
+		impact:    "Update signing/verification algorithm in listed files to ML-DSA-65 or HS256.",
+		slot:      "sign.software",
+		alg:       "ES256",
+		readiness: inventory.ReadinessNeedsRefactor,
+		connector: "keyring-file",
+		pattern:   regexp.MustCompile(`\b(ES256|ES384|ES512|EdDSA|ecdsa\.GenerateKey|ed25519\.GenerateKey|ed25519\.Sign|elliptic\.P256|elliptic\.P384|elliptic\.P521|secp256k1|secp256r1|secp384r1|secp521r1|prime256v1)\b`),
 	},
 	{
 		name:      "AES-CBC cipher",
@@ -144,11 +174,13 @@ func ScanRepo(root string) ([]inventory.Asset, error) {
 		if err != nil {
 			return nil
 		}
+		rel = filepath.ToSlash(rel)
 		if obexSelf && (strings.HasPrefix(rel, "internal/scanner/") ||
 			strings.HasPrefix(rel, "internal/profile/") ||
 			strings.HasPrefix(rel, "internal/connectors/") ||
 			strings.HasPrefix(rel, "internal/webui/") ||
-			strings.HasPrefix(rel, "pkg/keyring/")) {
+			strings.HasPrefix(rel, "pkg/keyring/") ||
+			strings.HasPrefix(rel, "sdk/ts/")) {
 			return nil
 		}
 		collectFileMatches(repoName, absRoot, rel, path, groups)
@@ -243,14 +275,14 @@ func collectFileMatches(repoName, absRoot, rel, fullPath string, groups map[stri
 				g = &ruleGroup{rule: rule, seen: map[string]bool{}}
 				groups[key] = g
 			}
-			if g.seen[rel] {
-				continue
+			if !g.seen[rel] {
+				g.seen[rel] = true
+				g.hits = append(g.hits, fileHit{
+					display: fmt.Sprintf("%s/%s:%d", repoName, rel, lineNo),
+					abs:     fmt.Sprintf("%s:%d", fullPath, lineNo),
+				})
 			}
-			g.seen[rel] = true
-			g.hits = append(g.hits, fileHit{
-				display: fmt.Sprintf("%s/%s:%d", repoName, rel, lineNo),
-				abs:     fmt.Sprintf("%s:%d", filepath.Join(absRoot, rel), lineNo),
-			})
+			break
 		}
 	}
 }
@@ -279,8 +311,27 @@ func hasCryptoHint(s string) bool {
 		strings.Contains(s, "RS384") ||
 		strings.Contains(s, "RS512") ||
 		strings.Contains(s, "PS256") ||
+		strings.Contains(s, "PS384") ||
+		strings.Contains(s, "PS512") ||
 		strings.Contains(s, "RSA") ||
 		strings.Contains(s, "rsa") ||
+		strings.Contains(s, "ES256") ||
+		strings.Contains(s, "ES384") ||
+		strings.Contains(s, "ES512") ||
+		strings.Contains(s, "EdDSA") ||
+		strings.Contains(s, "ecdsa.") ||
+		strings.Contains(s, "ed25519.") ||
+		strings.Contains(s, "elliptic.") ||
+		strings.Contains(s, "secp256") ||
+		strings.Contains(s, "secp384") ||
+		strings.Contains(s, "secp521") ||
+		strings.Contains(s, "prime256v1") ||
+		strings.Contains(s, "ecparam") ||
+		strings.Contains(s, "genpkey") ||
+		strings.Contains(s, "generateKeyPairSync") ||
+		strings.Contains(s, "createECDH") ||
+		strings.Contains(s, "ecdh.") ||
+		strings.Contains(s, "ECDH.") ||
 		strings.Contains(s, "cbc") ||
 		strings.Contains(s, "CBC") ||
 		strings.Contains(s, "Fernet")

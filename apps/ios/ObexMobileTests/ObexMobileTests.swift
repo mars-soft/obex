@@ -78,4 +78,59 @@ final class ObexMobileTests: XCTestCase {
         XCTAssertFalse(items[1].needsAction)
         XCTAssertTrue(items[1].canAutoRotate)
     }
+
+    func testDeviceMacDerivationAndVerificationMatchesGoVectors() throws {
+        let macKey = SecureEnclaveSigner.deriveDeviceMacKey(token: "test-token-256", deviceId: "dev-1")
+        XCTAssertEqual(macKey.count, 32)
+        XCTAssertEqual(
+            SecureEnclaveSigner.base64URLEncode(macKey),
+            "x6FqXJSuiRtRhKdAaCUAGfT0wdGLWHwcbuCqlxtuyRk"
+        )
+        let ekm = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        let nonce = "nonce-1234567890abcdef"
+        let nextNonce = "next-1234567890abcdef"
+        let pubPem = "-----BEGIN PUBLIC KEY-----\nTEST\n-----END PUBLIC KEY-----\n"
+        let body = Data("{\"profile\":\"pqc-evict-2026\"}".utf8)
+        XCTAssertEqual(
+            SecureEnclaveSigner.computePairProof(macKey: macKey, deviceId: "dev-1", alg: "ES256+HS256", publicPem: pubPem, tlsEkm: ekm),
+            "9fRPTEzOxi3AUm1JCj5alK0maede2z1Ci8krT1GBbqs"
+        )
+        XCTAssertEqual(
+            SecureEnclaveSigner.macCommand(macKey: macKey, action: "profile_select", nonce: nonce, body: body),
+            "GDCqrl6FiG9jXZ6fUzvnku1L51RIngSPzm7WpajWEvw"
+        )
+        XCTAssertTrue(SecureEnclaveSigner.verifyPairAck(macKey: macKey, deviceId: "dev-1", nextNonce: nextNonce, tlsEkm: ekm, actualB64: "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
+        XCTAssertFalse(SecureEnclaveSigner.verifyPairAck(macKey: macKey, deviceId: "dev-2", nextNonce: nextNonce, tlsEkm: ekm, actualB64: "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
+        XCTAssertFalse(SecureEnclaveSigner.verifyPairAck(macKey: macKey, deviceId: "dev-1", nextNonce: "tampered-nonce-1234", tlsEkm: ekm, actualB64: "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
+        XCTAssertTrue(SecureEnclaveSigner.verifyStreamAck(macKey: macKey, nonce: nonce, tlsEkm: ekm, actualB64: "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU"))
+        XCTAssertFalse(SecureEnclaveSigner.verifyStreamAck(macKey: macKey, nonce: "nonce-2234567890abcdef", tlsEkm: ekm, actualB64: "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU"))
+        XCTAssertFalse(SecureEnclaveSigner.verifyStreamAck(macKey: macKey, nonce: nonce, tlsEkm: ekm, actualB64: SecureEnclaveSigner.macCommand(macKey: macKey, action: "stream", nonce: nonce, body: Data())))
+        let resp = Data("{\"ok\":true}".utf8)
+        XCTAssertTrue(SecureEnclaveSigner.verifyServerMac(macKey: macKey, status: 200, action: "profile_select", nonce: nonce, nextNonce: nextNonce, body: resp, tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
+        XCTAssertFalse(SecureEnclaveSigner.verifyServerMac(macKey: macKey, status: 201, action: "profile_select", nonce: nonce, nextNonce: nextNonce, body: resp, tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
+        XCTAssertFalse(SecureEnclaveSigner.verifyServerMac(macKey: macKey, status: 200, action: "profile_select", nonce: nonce, nextNonce: "tampered-next-1234", body: resp, tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
+        XCTAssertFalse(SecureEnclaveSigner.verifyServerMac(macKey: macKey, status: 200, action: "profile_select", nonce: nonce, nextNonce: nextNonce, body: Data("{\"ok\":false}".utf8), tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
+        XCTAssertEqual(ObexTheme.profileDisplayName("pqc-evict-2026"), "RSA + ECC compromised")
+
+        XCTAssertTrue(SecureEnclaveSigner.isValidNonce("nonce-1234567890_ABCDEF"))
+        XCTAssertFalse(SecureEnclaveSigner.isValidNonce(nil))
+        XCTAssertFalse(SecureEnclaveSigner.isValidNonce("short-nonce"))
+        XCTAssertFalse(SecureEnclaveSigner.isValidNonce("bad:nonce-1234567890"))
+        XCTAssertFalse(SecureEnclaveSigner.isValidNonce(String(repeating: "a", count: 129)))
+
+        let legacyJSON = Data("{\"host\":\"127.0.0.1:9443\",\"spkiPinHex\":\"\(validPin)\",\"deviceId\":\"ios-old\"}".utf8)
+        let decodedLegacy = try JSONDecoder().decode(PairedNode.self, from: legacyJSON)
+        XCTAssertFalse(decodedLegacy.pqAuth)
+    }
+
+    func testStreamAttemptStateCloseBeforeContinuationDoesNotDeadlock() async {
+        let attempt = StreamAttemptState(initialLastEventId: "0")
+        attempt.closeAndFinish(fatal: true, message: "early cancel")
+        let result: (Bool, String) = await withCheckedContinuation { cont in
+            let started = attempt.setContinuation(cont)
+            XCTAssertFalse(started)
+        }
+        XCTAssertTrue(result.0)
+        XCTAssertEqual(result.1, "early cancel")
+    }
 }

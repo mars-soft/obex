@@ -14,6 +14,7 @@ type DeviceSummary struct {
 	ID         string    `json:"id"`
 	Name       string    `json:"name"`
 	Alg        string    `json:"alg"`
+	PQAuth     bool      `json:"pqAuth"`
 	EnrolledAt time.Time `json:"enrolledAt"`
 }
 
@@ -78,7 +79,7 @@ func (s *Server) buildLiveState() (LiveState, error) {
 	devSummaries := make([]DeviceSummary, 0, len(devs))
 	for _, d := range devs {
 		devSummaries = append(devSummaries, DeviceSummary{
-			ID: d.ID, Name: d.Name, Alg: d.Alg, EnrolledAt: d.EnrolledAt,
+			ID: d.ID, Name: d.Name, Alg: d.Alg, PQAuth: d.HasPQAuth(), EnrolledAt: d.EnrolledAt,
 		})
 	}
 	audit, _ := s.store.ReadAudit(12)

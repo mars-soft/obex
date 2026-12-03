@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	AlgHS256 = "HS256"
-	AlgEdDSA = "EdDSA"
-	AlgES256 = "ES256"
+	AlgHS256   = "HS256"
+	AlgEdDSA   = "EdDSA"
+	AlgES256   = "ES256"
+	AlgMLDSA65 = "ML-DSA-65"
 )
 
 var (
@@ -93,6 +94,8 @@ func GenerateSigningKey(alg string) (SigningKeyEntry, error) {
 			PrivatePEM: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privDER})),
 			PublicPEM:  string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})),
 		}, nil
+	case AlgMLDSA65:
+		return generateMLDSA65Key()
 	default:
 		return SigningKeyEntry{}, fmt.Errorf("%w: %s", ErrUnsupportedAlg, alg)
 	}
@@ -114,7 +117,7 @@ func ParseSigningKeyring(data []byte) (*SigningKeyring, error) {
 
 func (k *SigningKeyring) isAllowed(alg string) bool {
 	if len(k.AllowedAlgs) == 0 {
-		return alg == AlgHS256 || alg == AlgEdDSA || alg == AlgES256
+		return alg == AlgHS256 || alg == AlgEdDSA || alg == AlgES256 || alg == AlgMLDSA65
 	}
 	for _, a := range k.AllowedAlgs {
 		if a == alg {
@@ -231,6 +234,8 @@ func signBytes(entry SigningKeyEntry, msg []byte) ([]byte, error) {
 		r.FillBytes(out[:32])
 		s.FillBytes(out[32:])
 		return out, nil
+	case AlgMLDSA65:
+		return signMLDSA65(entry.PrivatePEM, msg)
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedAlg, entry.Alg)
 	}
@@ -287,6 +292,8 @@ func verifyBytes(entry SigningKeyEntry, msg, sig []byte) error {
 			return ErrInvalidSignature
 		}
 		return nil
+	case AlgMLDSA65:
+		return verifyMLDSA65(entry.PublicPEM, msg, sig)
 	default:
 		return fmt.Errorf("%w: %s", ErrUnsupportedAlg, entry.Alg)
 	}

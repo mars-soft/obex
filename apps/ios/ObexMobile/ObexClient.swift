@@ -1,10 +1,30 @@
 import Foundation
-import Security
+import Obexcore
 
 struct PairedNode: Codable {
     let host: String
     let spkiPinHex: String
     let deviceId: String
+    let pqAuth: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case host, spkiPinHex, deviceId, pqAuth
+    }
+
+    init(host: String, spkiPinHex: String, deviceId: String, pqAuth: Bool = false) {
+        self.host = host
+        self.spkiPinHex = spkiPinHex
+        self.deviceId = deviceId
+        self.pqAuth = pqAuth
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.host = try c.decode(String.self, forKey: .host)
+        self.spkiPinHex = try c.decode(String.self, forKey: .spkiPinHex)
+        self.deviceId = try c.decode(String.self, forKey: .deviceId)
+        self.pqAuth = try c.decodeIfPresent(Bool.self, forKey: .pqAuth) ?? false
+    }
 
     static func stableDeviceId() -> String {
         if let existing = UserDefaults.standard.string(forKey: "obex_local_device_id") { return existing }
@@ -26,6 +46,7 @@ struct PairedNode: Codable {
 
     static func clear() {
         UserDefaults.standard.removeObject(forKey: "obex_paired_node")
+        SecureEnclaveSigner().clearDeviceMacKey()
     }
 }
 
@@ -79,59 +100,10 @@ struct PairingInvite {
     }
 }
 
-final class PinnedSessionDelegate: NSObject, URLSessionDelegate {
-    private let expectedPinHex: String
-    private let lock = NSLock()
-    private var _pinFailed = false
-
-    var pinFailed: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return _pinFailed
-    }
-
-    init(expectedPinHex: String) {
-        self.expectedPinHex = expectedPinHex.lowercased()
-    }
-
-    func urlSession(
-        _ session: URLSession,
-        didReceive challenge: URLAuthenticationChallenge,
-        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-    ) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
-            completionHandler(.cancelAuthenticationChallenge, nil)
-            return
-        }
-        guard let trust = challenge.protectionSpace.serverTrust,
-              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-              let leaf = chain.first,
-              let pubKey = SecCertificateCopyKey(leaf),
-              let rawX963 = SecKeyCopyExternalRepresentation(pubKey, nil) as Data? else {
-            lock.lock()
-            _pinFailed = true
-            lock.unlock()
-            completionHandler(.cancelAuthenticationChallenge, nil)
-            return
-        }
-        var spki = SecureEnclaveSigner.p256SPKIHeader
-        spki.append(rawX963)
-        let actualPin = SecureEnclaveSigner.sha256Hex(spki).lowercased()
-        if actualPin == expectedPinHex {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-        } else {
-            lock.lock()
-            _pinFailed = true
-            lock.unlock()
-            completionHandler(.cancelAuthenticationChallenge, nil)
-        }
-    }
-}
-
 actor NonceBox {
     private var next: String?
     func set(_ value: String?) {
-        if let value, !value.isEmpty { next = value }
+        if SecureEnclaveSigner.isValidNonce(value) { next = value }
     }
     func take() -> String? {
         defer { next = nil }
@@ -141,60 +113,68 @@ actor NonceBox {
 
 final class ObexClient {
     private let host: String
-    private let session: URLSession
-    private let pinDelegate: PinnedSessionDelegate
+    private let spkiPinHex: String
+    private let pqAuth: Bool
     private let signer = SecureEnclaveSigner()
     private let nonceBox = NonceBox()
+    private let streamLock = NSLock()
+    private var currentStreamState: StreamAttemptState?
 
-    init(host: String, spkiPinHex: String) {
+    init(host: String, spkiPinHex: String, pqAuth: Bool = false) {
         self.host = host
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.tlsMinimumSupportedProtocolVersion = .TLSv13
-        cfg.timeoutIntervalForRequest = 60
-        cfg.httpMaximumConnectionsPerHost = 4
-        let delegate = PinnedSessionDelegate(expectedPinHex: spkiPinHex)
-        self.pinDelegate = delegate
-        self.session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+        self.spkiPinHex = spkiPinHex.lowercased()
+        self.pqAuth = pqAuth
     }
 
     func close() {
-        session.invalidateAndCancel()
+        streamLock.lock()
+        let active = currentStreamState
+        currentStreamState = nil
+        streamLock.unlock()
+        active?.closeAndFinish(fatal: false, message: "closed")
     }
 
     func completePairing(token: String, deviceId: String, deviceName: String) async throws -> [String: Any] {
         let pubPem = try signer.ensurePublicKeyPEM()
-        let payload: [String: Any] = [
-            "token": token,
-            "deviceId": deviceId,
-            "name": deviceName,
-            "alg": "ES256",
-            "publicPem": pubPem,
-        ]
-        let body = try JSONSerialization.data(withJSONObject: payload)
-        return try await request(method: "POST", path: "/api/v1/pair/complete", body: body, headers: [:])
+        let macKey = SecureEnclaveSigner.deriveDeviceMacKey(token: token, deviceId: deviceId)
+        let fullURL = "https://\(host)/api/v1/pair/complete"
+        let pin = spkiPinHex
+        let res: PinnedNodeHTTPResponse = try await withCheckedThrowingContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let r = try ObexCoreBridge.pinnedNodePairComplete(
+                        url: fullURL,
+                        spkiPinHex: pin,
+                        token: token,
+                        deviceId: deviceId,
+                        name: deviceName,
+                        alg: "ES256+HS256",
+                        publicPem: pubPem,
+                        timeoutMs: 15_000
+                    )
+                    cont.resume(returning: r)
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+        try checkHTTPStatus(res)
+        guard SecureEnclaveSigner.verifyPairAck(
+            macKey: macKey,
+            deviceId: deviceId,
+            nextNonce: res.nextNonce,
+            tlsEkm: res.tlsEkm,
+            actualB64: res.serverMac
+        ) else {
+            throw NSError(domain: "obex", code: 7, userInfo: [NSLocalizedDescriptionKey: "Server pairing MAC verification failed"])
+        }
+        await nonceBox.set(res.nextNonce)
+        try signer.saveDeviceMacKey(macKey, deviceId: deviceId)
+        return parseJSONObject(res.body)
     }
 
     func signedGet(action: String, path: String, deviceId: String) async throws -> [String: Any] {
-        let nonce = try await takeOrFetchNonce()
-        let sig = try signer.signCommand(action: action, nonce: nonce, body: Data())
-        do {
-            return try await request(method: "GET", path: path, body: nil, headers: [
-                "X-Obex-Device": deviceId,
-                "X-Obex-Nonce": nonce,
-                "X-Obex-Signature": sig,
-            ])
-        } catch {
-            if error.localizedDescription.lowercased().contains("nonce") {
-                let fresh = try await fetchNonce()
-                let retrySig = try signer.signCommand(action: action, nonce: fresh, body: Data())
-                return try await request(method: "GET", path: path, body: nil, headers: [
-                    "X-Obex-Device": deviceId,
-                    "X-Obex-Nonce": fresh,
-                    "X-Obex-Signature": retrySig,
-                ])
-            }
-            throw error
-        }
+        try await signedRequest(method: "GET", action: action, path: path, body: nil, deviceId: deviceId, timeoutMs: 15_000)
     }
 
     func fetchPlaybooks(deviceId: String) async throws -> [[String: Any]] {
@@ -222,7 +202,7 @@ final class ObexClient {
     }
 
     func rescanNode(deviceId: String) async throws -> Int {
-        let res = try await signedPost(action: "scan", path: "/api/v1/scan", jsonObject: ["auto": true], deviceId: deviceId)
+        let res = try await signedPost(action: "scan", path: "/api/v1/scan", jsonObject: ["auto": true], deviceId: deviceId, timeoutMs: 60_000)
         return res["total"] as? Int ?? 0
     }
 
@@ -235,28 +215,10 @@ final class ObexClient {
         _ = try await signedPost(action: "job_cancel", path: "/api/v1/jobs/\(encoded)/cancel", jsonObject: [:], deviceId: deviceId)
     }
 
-    func signedPost(action: String, path: String, jsonObject: [String: Any], deviceId: String) async throws -> [String: Any] {
-        let body = try JSONSerialization.data(withJSONObject: jsonObject)
-        let nonce = try await takeOrFetchNonce()
-        let sig = try signer.signCommand(action: action, nonce: nonce, body: body)
-        do {
-            return try await request(method: "POST", path: path, body: body, headers: [
-                "X-Obex-Device": deviceId,
-                "X-Obex-Nonce": nonce,
-                "X-Obex-Signature": sig,
-            ])
-        } catch {
-            if error.localizedDescription.lowercased().contains("nonce") {
-                let fresh = try await fetchNonce()
-                let retrySig = try signer.signCommand(action: action, nonce: fresh, body: body)
-                return try await request(method: "POST", path: path, body: body, headers: [
-                    "X-Obex-Device": deviceId,
-                    "X-Obex-Nonce": fresh,
-                    "X-Obex-Signature": retrySig,
-                ])
-            }
-            throw error
-        }
+    func signedPost(action: String, path: String, jsonObject: [String: Any], deviceId: String, timeoutMs: Int = 15_000) async throws -> [String: Any] {
+        let bodyData = try JSONSerialization.data(withJSONObject: jsonObject)
+        let bodyStr = String(data: bodyData, encoding: .utf8) ?? "{}"
+        return try await signedRequest(method: "POST", action: action, path: path, body: bodyStr, deviceId: deviceId, timeoutMs: timeoutMs)
     }
 
     func streamEvents(
@@ -267,76 +229,90 @@ final class ObexClient {
         var lastID = "0"
         var backoffNs: UInt64 = 200_000_000
         while !Task.isCancelled {
+            let attempt = StreamAttemptState(initialLastEventId: lastID)
+            streamLock.lock()
+            currentStreamState = attempt
+            streamLock.unlock()
             do {
+                let macKey = try requireMacKey(deviceId: deviceId)
                 let nonce = try await fetchNonce()
                 let sig = try signer.signCommand(action: "stream", nonce: nonce, body: Data())
-                guard let url = URL(string: "https://\(host)/api/v1/stream") else { return }
-                var req = URLRequest(url: url)
-                req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                req.setValue(lastID, forHTTPHeaderField: "Last-Event-ID")
-                req.setValue(deviceId, forHTTPHeaderField: "X-Obex-Device")
-                req.setValue(nonce, forHTTPHeaderField: "X-Obex-Nonce")
-                req.setValue(sig, forHTTPHeaderField: "X-Obex-Signature")
-
-                let (bytes, resp) = try await session.bytes(for: req)
-                if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                    throw NSError(domain: "obex", code: http.statusCode, userInfo: nil)
+                var headers: [String: String] = [
+                    "Accept": "text/event-stream",
+                    "Cache-Control": "no-cache",
+                    "Last-Event-ID": lastID,
+                    "X-Obex-Device": deviceId,
+                    "X-Obex-Nonce": nonce,
+                    "X-Obex-Signature": sig,
+                ]
+                if let macKey {
+                    headers["X-Obex-Mac"] = SecureEnclaveSigner.macCommand(macKey: macKey, action: "stream", nonce: nonce, body: Data())
                 }
-                backoffNs = 200_000_000
-                await MainActor.run { onStatus(true, "LIVE") }
 
-                var evType = ""
-                var evData = ""
-                var lineBuf = Data()
-                for try await byte in bytes {
-                    if byte == 0x0A {
-                        if lineBuf.last == 0x0D {
-                            lineBuf.removeLast()
-                        }
-                        let line = String(data: lineBuf, encoding: .utf8) ?? ""
-                        lineBuf.removeAll(keepingCapacity: true)
-                        if line.hasPrefix("id:") {
-                            let idVal = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                            if !idVal.isEmpty { lastID = idVal }
-                        } else if line.hasPrefix("event:") {
-                            evType = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
-                        } else if line.hasPrefix("data:") {
-                            let part = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-                            evData = evData.isEmpty ? part : "\(evData)\n\(part)"
-                        } else if line.isEmpty {
-                            if !evData.isEmpty,
-                               let raw = evData.data(using: .utf8),
-                               let env = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
-                               let payload = env["data"] as? [String: Any] {
-                                let t = evType.isEmpty ? (env["type"] as? String ?? "") : evType
-                                if t == "nonce_ready" {
-                                    await nonceBox.set(payload["nonce"] as? String)
-                                } else if !t.isEmpty {
-                                    await MainActor.run { onEvent(t, payload) }
+                let (fatal, errMsg): (Bool, String) = await withTaskCancellationHandler {
+                    await withCheckedContinuation { cont in
+                        guard attempt.setContinuation(cont) else { return }
+                        do {
+                            let handle = try ObexCoreBridge.startPinnedNodeStream(
+                                url: "https://\(host)/api/v1/stream",
+                                spkiPinHex: spkiPinHex,
+                                headers: headers,
+                                onConnected: { serverMac, tlsEkm in
+                                    if let macKey, !SecureEnclaveSigner.verifyStreamAck(macKey: macKey, nonce: nonce, tlsEkm: tlsEkm, actualB64: serverMac) {
+                                        attempt.markRejected()
+                                        attempt.closeAndFinish(fatal: true, message: "Server stream MAC verification failed — re-pair node")
+                                        return false
+                                    }
+                                    attempt.markConnected()
+                                    Task { @MainActor in onStatus(true, "LIVE") }
+                                    return true
+                                },
+                                onEvent: { id, evType, evData in
+                                    if attempt.isRejected() { return }
+                                    attempt.updateLastEventId(id)
+                                    guard let raw = evData.data(using: .utf8),
+                                          let env = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                                          let payload = env["data"] as? [String: Any] else {
+                                        return
+                                    }
+                                    let t = evType.isEmpty ? (env["type"] as? String ?? "") : evType
+                                    if t == "nonce_ready" {
+                                        let nextNonce = payload["nonce"] as? String
+                                        Task { await self.nonceBox.set(nextNonce) }
+                                    } else if !t.isEmpty {
+                                        Task { @MainActor in onEvent(t, payload) }
+                                    }
+                                },
+                                onError: { fatal, message in
+                                    attempt.closeAndFinish(fatal: fatal, message: message)
                                 }
-                            }
-                            evType = ""
-                            evData = ""
+                            )
+                            attempt.setHandle(handle)
+                        } catch {
+                            attempt.closeAndFinish(fatal: true, message: error.localizedDescription)
                         }
-                    } else {
-                        if lineBuf.count >= 8 * 1024 * 1024 {
-                            throw NSError(domain: "obex", code: 5, userInfo: [NSLocalizedDescriptionKey: "SSE event exceeds size limit"])
-                        }
-                        lineBuf.append(byte)
                     }
+                } onCancel: {
+                    attempt.closeAndFinish(fatal: false, message: "cancelled")
                 }
+
+                lastID = attempt.currentLastEventId()
+                if attempt.wasConnected() {
+                    backoffNs = 200_000_000
+                }
+                if Task.isCancelled { return }
+                if fatal || isFatalStreamMessage(errMsg) {
+                    await MainActor.run { onStatus(false, errMsg.isEmpty ? "Auth / TLS failed — re-pair node" : errMsg) }
+                    return
+                }
+                await MainActor.run { onStatus(false, "Reconnecting") }
+                try? await Task.sleep(nanoseconds: backoffNs)
+                backoffNs = min(backoffNs * 2, 3_000_000_000)
             } catch {
                 if Task.isCancelled { return }
-                if pinDelegate.pinFailed {
-                    await MainActor.run { onStatus(false, "TLS pin mismatch — re-pair node") }
-                    return
-                }
-                let nsErr = error as NSError
-                if nsErr.domain == "obex" && (nsErr.code == 401 || nsErr.code == 403) {
-                    await MainActor.run { onStatus(false, "Unauthorized (\(nsErr.code)) — re-pair node") }
-                    return
-                }
-                if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+                let msg = error.localizedDescription
+                if isFatalStreamMessage(msg) {
+                    await MainActor.run { onStatus(false, msg) }
                     return
                 }
                 await MainActor.run { onStatus(false, "Reconnecting") }
@@ -346,42 +322,140 @@ final class ObexClient {
         }
     }
 
+    private func requireMacKey(deviceId: String) throws -> Data? {
+        let key = signer.loadDeviceMacKey(deviceId: deviceId)
+        if pqAuth && key == nil {
+            throw NSError(domain: "obex", code: 9, userInfo: [NSLocalizedDescriptionKey: "Device MAC key missing — re-pair node"])
+        }
+        return key
+    }
+
+    private func signedRequest(
+        method: String,
+        action: String,
+        path: String,
+        body: String?,
+        deviceId: String,
+        timeoutMs: Int
+    ) async throws -> [String: Any] {
+        let macKey = try requireMacKey(deviceId: deviceId)
+        let bodyData = body.map { Data($0.utf8) } ?? Data()
+
+        func execute(nonce: String) async throws -> [String: Any] {
+            let sig = try signer.signCommand(action: action, nonce: nonce, body: bodyData)
+            var headers: [String: String] = [
+                "X-Obex-Device": deviceId,
+                "X-Obex-Nonce": nonce,
+                "X-Obex-Signature": sig,
+            ]
+            if let macKey {
+                headers["X-Obex-Mac"] = SecureEnclaveSigner.macCommand(macKey: macKey, action: action, nonce: nonce, body: bodyData)
+            }
+            let res = try await rawRequest(method: method, path: path, body: body, headers: headers, timeoutMs: timeoutMs)
+            if let macKey, !SecureEnclaveSigner.verifyServerMac(
+                macKey: macKey,
+                status: res.status,
+                action: action,
+                nonce: nonce,
+                nextNonce: res.nextNonce,
+                body: Data(res.body.utf8),
+                tlsEkm: res.tlsEkm,
+                actualB64: res.serverMac
+            ) {
+                throw NSError(domain: "obex", code: 8, userInfo: [NSLocalizedDescriptionKey: "Server response MAC verification failed"])
+            }
+            await nonceBox.set(res.nextNonce)
+            return parseJSONObject(res.body)
+        }
+
+        do {
+            return try await execute(nonce: try await takeOrFetchNonce())
+        } catch {
+            if error.localizedDescription.lowercased().contains("nonce") {
+                return try await execute(nonce: try await fetchNonce())
+            }
+            throw error
+        }
+    }
+
     private func takeOrFetchNonce() async throws -> String {
         if let cached = await nonceBox.take() { return cached }
         return try await fetchNonce()
     }
 
     private func fetchNonce() async throws -> String {
-        let res = try await request(method: "POST", path: "/api/v1/auth/challenge", body: Data(), headers: [:])
-        guard let nonce = res["nonce"] as? String else {
-            throw NSError(domain: "obex", code: 3, userInfo: [NSLocalizedDescriptionKey: "Missing challenge nonce"])
+        let res = try await rawRequest(method: "POST", path: "/api/v1/auth/challenge", body: "", headers: [:])
+        let obj = parseJSONObject(res.body)
+        guard let nonce = obj["nonce"] as? String, SecureEnclaveSigner.isValidNonce(nonce) else {
+            throw NSError(domain: "obex", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid challenge nonce"])
         }
         return nonce
     }
 
-    private func request(method: String, path: String, body: Data?, headers: [String: String]) async throws -> [String: Any] {
-        guard let url = URL(string: "https://\(host)\(path)") else {
-            throw NSError(domain: "obex", code: 4, userInfo: [NSLocalizedDescriptionKey: "Invalid host URL"])
+    private func checkHTTPStatus(_ res: PinnedNodeHTTPResponse) throws {
+        if !(200...299).contains(res.status) {
+            let errObj = parseJSONObject(res.body)
+            let errMsg = (errObj["error"] as? String) ?? "Request failed (\(res.status))"
+            throw NSError(domain: "obex", code: res.status, userInfo: [NSLocalizedDescriptionKey: errMsg])
         }
-        var req = URLRequest(url: url)
-        req.httpMethod = method
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-        if let body {
-            req.httpBody = body
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    }
+
+    private func rawRequest(
+        method: String,
+        path: String,
+        body: String?,
+        headers: [String: String],
+        timeoutMs: Int = 15_000
+    ) async throws -> PinnedNodeHTTPResponse {
+        var hdrs = headers
+        hdrs["Accept"] = "application/json"
+        if body != nil {
+            hdrs["Content-Type"] = "application/json"
         }
-        let (data, response) = try await session.data(for: req)
-        if let http = response as? HTTPURLResponse {
-            if let next = http.value(forHTTPHeaderField: "X-Obex-Next-Nonce") {
-                await nonceBox.set(next)
+        let fullURL = "https://\(host)\(path)"
+        let pin = spkiPinHex
+        let bodyStr = body ?? ""
+        let res: PinnedNodeHTTPResponse = try await withCheckedThrowingContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let r = try ObexCoreBridge.pinnedNodeRequest(
+                        method: method,
+                        url: fullURL,
+                        spkiPinHex: pin,
+                        headers: hdrs,
+                        body: bodyStr,
+                        timeoutMs: timeoutMs
+                    )
+                    cont.resume(returning: r)
+                } catch {
+                    cont.resume(throwing: error)
+                }
             }
-            if !(200...299).contains(http.statusCode) {
-                let errMsg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-                    ?? "Request failed (\(http.statusCode))"
-                throw NSError(domain: "obex", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: errMsg])
-            }
         }
-        return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        try checkHTTPStatus(res)
+        return res
+    }
+
+    private func parseJSONObject(_ raw: String) -> [String: Any] {
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return [:]
+        }
+        return obj
+    }
+
+    private func isFatalStreamMessage(_ msg: String) -> Bool {
+        let m = msg.lowercased()
+        if m.contains("http 401") && m.contains("nonce") {
+            return false
+        }
+        return m.contains("spki pin") ||
+            m.contains("x25519mlkem768 required") ||
+            m.contains("http 401") ||
+            m.contains("http 403") ||
+            m.contains("unknown device") ||
+            m.contains("mac verification failed") ||
+            m.contains("mac key missing") ||
+            m.contains("pq device auth required")
     }
 }

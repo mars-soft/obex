@@ -96,4 +96,49 @@ class PairingStoreTest {
         assertFalse(items[1].needsAction)
         assertTrue(items[1].canAutoRotate)
     }
+
+    @Test
+    fun deviceMacDerivationAndVerificationMatchesGoVectors() {
+        val macKey = CryptoKeystore.deriveDeviceMacKey("test-token-256", "dev-1")
+        assertEquals(32, macKey.size)
+        assertEquals(
+            "x6FqXJSuiRtRhKdAaCUAGfT0wdGLWHwcbuCqlxtuyRk",
+            java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(macKey)
+        )
+        val ekm = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val nonce = "nonce-1234567890abcdef"
+        val nextNonce = "next-1234567890abcdef"
+        val pubPem = "-----BEGIN PUBLIC KEY-----\nTEST\n-----END PUBLIC KEY-----\n"
+        val body = """{"profile":"pqc-evict-2026"}""".toByteArray(Charsets.UTF_8)
+        assertEquals(
+            "9fRPTEzOxi3AUm1JCj5alK0maede2z1Ci8krT1GBbqs",
+            CryptoKeystore.computePairProof(macKey, "dev-1", "ES256+HS256", pubPem, ekm)
+        )
+        assertEquals(
+            "GDCqrl6FiG9jXZ6fUzvnku1L51RIngSPzm7WpajWEvw",
+            CryptoKeystore.macCommand(macKey, "profile_select", nonce, body)
+        )
+        assertTrue(CryptoKeystore.verifyPairAck(macKey, "dev-1", nextNonce, ekm, "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
+        assertFalse(CryptoKeystore.verifyPairAck(macKey, "dev-2", nextNonce, ekm, "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
+        assertFalse(CryptoKeystore.verifyPairAck(macKey, "dev-1", "tampered-nonce-1234", ekm, "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
+        assertTrue(CryptoKeystore.verifyStreamAck(macKey, nonce, ekm, "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU"))
+        assertFalse(CryptoKeystore.verifyStreamAck(macKey, "other-nonce-00000000", ekm, "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU"))
+        assertFalse(CryptoKeystore.verifyStreamAck(macKey, nonce, ekm, CryptoKeystore.macCommand(macKey, "stream", nonce, ByteArray(0))))
+        val resp = """{"ok":true}""".toByteArray(Charsets.UTF_8)
+        assertTrue(CryptoKeystore.verifyServerMac(macKey, 200, "profile_select", nonce, nextNonce, resp, ekm, "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
+        assertFalse(CryptoKeystore.verifyServerMac(macKey, 201, "profile_select", nonce, nextNonce, resp, ekm, "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
+        assertFalse(CryptoKeystore.verifyServerMac(macKey, 200, "profile_select", nonce, "tampered-next-1234", resp, ekm, "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
+        assertFalse(CryptoKeystore.verifyServerMac(macKey, 200, "profile_select", nonce, nextNonce, """{"ok":false}""".toByteArray(Charsets.UTF_8), ekm, "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
+    }
+
+    @Test
+    fun nonceValidationRejectsColonsAndBadLengths() {
+        assertTrue(CryptoKeystore.isValidNonce("nonce-1234567890_ABCDEF"))
+        assertFalse(CryptoKeystore.isValidNonce(null))
+        assertFalse(CryptoKeystore.isValidNonce(""))
+        assertFalse(CryptoKeystore.isValidNonce("short-nonce"))
+        assertFalse(CryptoKeystore.isValidNonce("bad:nonce-1234567890"))
+        assertFalse(CryptoKeystore.isValidNonce("bad nonce-1234567890"))
+        assertFalse(CryptoKeystore.isValidNonce("a".repeat(129)))
+    }
 }

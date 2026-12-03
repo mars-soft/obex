@@ -106,7 +106,7 @@ struct IncidentModeSheet: View {
     let activeProfile: String
     let onSelect: (String) -> Void
 
-    private let profiles = ["pq-hybrid-2026", "rsa-evict-2026", "symmetric-lockdown"]
+    private let profiles = ["pq-hybrid-2026", "rsa-evict-2026", "pqc-evict-2026", "symmetric-lockdown"]
 
     var body: some View {
         ObexSheetContainer {

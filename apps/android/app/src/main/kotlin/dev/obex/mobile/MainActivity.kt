@@ -362,7 +362,7 @@ class MainActivity : Activity() {
 
     private fun getClient(): ObexClient? {
         val node = pairedNode ?: return null
-        if (sharedClient == null) sharedClient = ObexClient(node.host, node.spkiPinHex)
+        if (sharedClient == null) sharedClient = ObexClient(applicationContext, node.host, node.spkiPinHex, node.pqAuth)
         return sharedClient
     }
 
@@ -475,9 +475,9 @@ class MainActivity : Activity() {
                 val invite = PairingStore.parseInvite(rawUri)
                 val pubPem = CryptoKeystore.ensureKeyPair()
                 val deviceId = PairingStore.getOrCreateDeviceId(this)
-                val client = ObexClient(invite.host, invite.spkiPinHex)
+                val client = ObexClient(applicationContext, invite.host, invite.spkiPinHex, pqAuth = true)
                 client.completePairing(invite.token, deviceId, Build.MODEL ?: "Android", pubPem)
-                val node = PairedNode(invite.host, invite.spkiPinHex, deviceId)
+                val node = PairedNode(invite.host, invite.spkiPinHex, deviceId, pqAuth = true)
                 PairingStore.save(this, node)
                 runOnUiThread {
                     pairScreen.setBusy(false)

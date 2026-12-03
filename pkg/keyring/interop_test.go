@@ -25,13 +25,18 @@ func TestGoAndTypeScriptWireInterop(t *testing.T) {
 	hsKey, _ := GenerateSigningKey(AlgHS256)
 	edKey, _ := GenerateSigningKey(AlgEdDSA)
 	esKey, _ := GenerateSigningKey(AlgES256)
+	pqKey, err := GenerateSigningKey(AlgMLDSA65)
+	if err != nil {
+		t.Fatal(err)
+	}
 	signKR := &SigningKeyring{
 		Active:      "ed1",
-		AllowedAlgs: []string{AlgHS256, AlgEdDSA, AlgES256},
+		AllowedAlgs: []string{AlgHS256, AlgEdDSA, AlgES256, AlgMLDSA65},
 		Keys: map[string]SigningKeyEntry{
 			"hs1": hsKey,
 			"ed1": edKey,
 			"es1": esKey,
+			"pq1": pqKey,
 		},
 	}
 	goTokEd, err := signKR.Sign([]byte(`{"from":"go","alg":"EdDSA"}`))
@@ -43,6 +48,11 @@ func TestGoAndTypeScriptWireInterop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	signKR.Active = "pq1"
+	goTokPQ, err := signKR.Sign([]byte(`{"from":"go","alg":"ML-DSA-65"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	inputJSON, _ := json.Marshal(map[string]any{
 		"aeadKeyring": aeadKR,
@@ -50,11 +60,12 @@ func TestGoAndTypeScriptWireInterop(t *testing.T) {
 		"goSealed":    goSealed,
 		"goTokEd":     goTokEd,
 		"goTokES":     goTokES,
+		"goTokPQ":     goTokPQ,
 	})
 
 	sdkPath, _ := filepath.Abs(filepath.Join("..", "..", "sdk", "ts", "keyring.mjs"))
 	script := `
-import { AEADKeyring, SigningKeyring } from '` + sdkPath + `';
+import { AEADKeyring, SigningKeyring, generateSigningKey } from '` + sdkPath + `';
 const data = JSON.parse(process.argv[1]);
 const aead = new AEADKeyring(data.aeadKeyring);
 const opened = aead.open(data.goSealed, "aad:1");
@@ -62,12 +73,26 @@ if (opened.plaintext.toString("utf8") !== "go-to-ts-secret") throw new Error("ae
 const sign = new SigningKeyring(data.signKeyring);
 if (sign.verify(data.goTokEd).alg !== "EdDSA") throw new Error("eddsa mismatch");
 if (sign.verify(data.goTokES).alg !== "ES256") throw new Error("es256 mismatch");
+const pqRes = sign.verify(data.goTokPQ);
+if (pqRes.alg !== "ML-DSA-65" || pqRes.payload.toString("utf8") !== '{"from":"go","alg":"ML-DSA-65"}') throw new Error("mldsa65 go->ts mismatch");
 const tsSealed = aead.seal("ts-to-go-secret", "aad:2");
 sign.active = "ed1";
 const tsTokEd = sign.sign('{"from":"ts","alg":"EdDSA"}');
 sign.active = "es1";
 const tsTokES = sign.sign('{"from":"ts","alg":"ES256"}');
-console.log(JSON.stringify({ tsSealed, tsTokEd, tsTokES }));
+sign.active = "pq1";
+const tsTokPQFromGoKey = sign.sign('{"from":"ts","alg":"ML-DSA-65","key":"go"}');
+const nodePQKey = generateSigningKey("ML-DSA-65");
+const nodeSignKR = new SigningKeyring({ active: "node-pq1", keys: { "node-pq1": nodePQKey } });
+const nodeTokPQ = nodeSignKR.sign('{"from":"ts","alg":"ML-DSA-65","key":"node"}');
+console.log(JSON.stringify({
+  tsSealed,
+  tsTokEd,
+  tsTokES,
+  tsTokPQFromGoKey,
+  nodePQKeyring: { active: "node-pq1", keys: { "node-pq1": nodePQKey } },
+  nodeTokPQ,
+}));
 `
 	cmd := exec.Command("node", "--input-type=module", "-e", script, string(inputJSON))
 	out, err := cmd.CombinedOutput()
@@ -76,9 +101,12 @@ console.log(JSON.stringify({ tsSealed, tsTokEd, tsTokES }));
 	}
 
 	var res struct {
-		TSSealed string `json:"tsSealed"`
-		TSTokEd  string `json:"tsTokEd"`
-		TSTokES  string `json:"tsTokES"`
+		TSSealed         string         `json:"tsSealed"`
+		TSTokEd          string         `json:"tsTokEd"`
+		TSTokES          string         `json:"tsTokES"`
+		TSTokPQFromGoKey string         `json:"tsTokPQFromGoKey"`
+		NodePQKeyring    SigningKeyring `json:"nodePQKeyring"`
+		NodeTokPQ        string         `json:"nodeTokPQ"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &res); err != nil {
 		t.Fatalf("parse node output failed: %v (%s)", err, string(out))
@@ -93,5 +121,33 @@ console.log(JSON.stringify({ tsSealed, tsTokEd, tsTokES }));
 	}
 	if _, _, alg, err := signKR.Verify(res.TSTokES); err != nil || alg != AlgES256 {
 		t.Fatalf("go failed verifying TS ES256 token: alg=%s err=%v", alg, err)
+	}
+	if payload, kid, alg, err := signKR.Verify(res.TSTokPQFromGoKey); err != nil || alg != AlgMLDSA65 || kid != "pq1" || string(payload) != `{"from":"ts","alg":"ML-DSA-65","key":"go"}` {
+		t.Fatalf("go failed verifying TS ML-DSA-65 token from Go key: payload=%q kid=%q alg=%s err=%v", payload, kid, alg, err)
+	}
+	if payload, kid, alg, err := res.NodePQKeyring.Verify(res.NodeTokPQ); err != nil || alg != AlgMLDSA65 || kid != "node-pq1" || string(payload) != `{"from":"ts","alg":"ML-DSA-65","key":"node"}` {
+		t.Fatalf("go failed verifying Node-generated ML-DSA-65 token: payload=%q kid=%q alg=%s err=%v", payload, kid, alg, err)
+	}
+
+	goSignedWithNodeKey, err := res.NodePQKeyring.Sign([]byte(`{"from":"go","key":"node"}`))
+	if err != nil {
+		t.Fatalf("go failed signing with Node-generated ML-DSA-65 key: %v", err)
+	}
+	verifyJSON, _ := json.Marshal(map[string]any{
+		"nodePQKeyring": res.NodePQKeyring,
+		"token":         goSignedWithNodeKey,
+	})
+	verifyScript := `
+import { SigningKeyring } from '` + sdkPath + `';
+const data = JSON.parse(process.argv[1]);
+const kr = new SigningKeyring(data.nodePQKeyring);
+const res = kr.verify(data.token);
+if (res.alg !== "ML-DSA-65" || res.keyId !== "node-pq1" || res.payload.toString("utf8") !== '{"from":"go","key":"node"}') {
+  throw new Error("node failed verifying go-signed token from node key");
+}
+`
+	cmd2 := exec.Command("node", "--input-type=module", "-e", verifyScript, string(verifyJSON))
+	if out2, err := cmd2.CombinedOutput(); err != nil {
+		t.Fatalf("node verify of go-signed node-key token failed: %v\n%s", err, string(out2))
 	}
 }

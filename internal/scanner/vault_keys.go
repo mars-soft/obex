@@ -211,14 +211,14 @@ func classifyProvisionedCryptoKey(upper, project string) (cryptoKeySpec, bool) {
 			slot: "backup", alg: "age-x25519", readiness: inventory.ReadinessConfigSwap,
 			rotation: "guided", issuer: "Self-hosted", connector: "1password",
 			purpose: "Age X25519 backup key",
-			impact:  "Generate new age keypair, re-encrypt backups, and update Doppler " + project + ".",
+			impact:  "Generate new PQ-safe age keypair, re-encrypt backups, and update Doppler " + project + ".",
 		}, true
 	case strings.Contains(upper, "JWT_PRIVATE_KEY") || strings.Contains(upper, "PRIVATE_KEY") || strings.Contains(upper, "TLS_KEY"):
 		return cryptoKeySpec{
 			slot: "sign.software", alg: "RS256", readiness: inventory.ReadinessNeedsRefactor,
 			rotation: "guided", issuer: "Self-hosted", connector: "doppler",
 			purpose: "Asymmetric private signing key",
-			impact:  "Update verifiers to Ed25519 and roll out replacement keypair.",
+			impact:  "Update verifiers to ML-DSA-65 or HS256 and roll out replacement key material.",
 		}, true
 	case strings.Contains(upper, "ENCRYPTION_KEY") || strings.Contains(upper, "ENCRYPTION_SECRET") || strings.Contains(upper, "OBEX_KEYRING"):
 		return cryptoKeySpec{
@@ -353,7 +353,7 @@ func classifyOnePasswordTitle(title, cat string) (cryptoKeySpec, bool) {
 		return cryptoKeySpec{
 			slot: "backup", alg: "age-x25519", readiness: inventory.ReadinessConfigSwap,
 			rotation: "guided", issuer: "Self-hosted", purpose: "Age X25519 backup key",
-			impact: "Generate new age keypair and re-encrypt backup archives.",
+			impact: "Generate new PQ-safe age keypair and re-encrypt backup archives.",
 		}, true
 	default:
 		return cryptoKeySpec{}, false

@@ -30,6 +30,10 @@ enum ObexTheme {
         case "rs256": return "RS256"
         case "x25519": return "X25519"
         case "x25519mlkem768": return "PQ-Hybrid"
+        case "ml-dsa-65": return "ML-DSA-65"
+        case "ml-dsa-87": return "ML-DSA-87"
+        case "ml-kem-768": return "ML-KEM-768"
+        case "es256+hs256": return "ES256+HS256"
         case "fernet": return "Fernet"
         default: return raw
         }
@@ -39,6 +43,7 @@ enum ObexTheme {
         switch id {
         case "pq-hybrid-2026": return "Standard"
         case "rsa-evict-2026": return "RSA compromised"
+        case "pqc-evict-2026": return "RSA + ECC compromised"
         case "symmetric-lockdown": return "All public-key compromised"
         default: return id
         }
@@ -46,9 +51,10 @@ enum ObexTheme {
 
     static func profileRuleHint(_ id: String) -> String {
         switch id {
-        case "pq-hybrid-2026": return "Normal mode · upgrades old keys to quantum-safe defaults"
+        case "pq-hybrid-2026": return "Normal mode · upgrades RSA and legacy ciphers to PQ-hybrid defaults"
         case "rsa-evict-2026": return "Emergency · replaces every RSA key right now"
-        case "symmetric-lockdown": return "Max emergency · replaces all public keys with symmetric secrets"
+        case "pqc-evict-2026": return "Immediate RSA + ECC eviction → ML-DSA-65 + PQ TLS"
+        case "symmetric-lockdown": return "Max emergency · forces 256-bit symmetric secrets & PQ primitives"
         default: return ""
         }
     }

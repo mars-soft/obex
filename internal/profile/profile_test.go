@@ -50,6 +50,103 @@ func TestBuiltinProfilesResolveAndCompliance(t *testing.T) {
 	}
 }
 
+func TestPQCEvict2026AndHardenedLockdown(t *testing.T) {
+	pqc, err := Resolve("pqc-evict-2026")
+	if err != nil {
+		t.Fatalf("Resolve pqc-evict-2026: %v", err)
+	}
+	lockdown, err := Resolve("symmetric-lockdown")
+	if err != nil {
+		t.Fatalf("Resolve symmetric-lockdown: %v", err)
+	}
+
+	mustBan := []string{
+		"rsa-2048", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512",
+		"ES256", "ES384", "ES512", "ecdsa-p256", "ed25519", "ed448", "EdDSA",
+		"x25519", "x448", "p-256", "p-384", "p-521", "p256", "p384", "p521",
+		"prime256v1", "secp256k1", "secp256r1", "secp384r1", "secp521r1", "curve25519",
+		"ecdh-p256", "ssh-rsa", "rsa-sha2-256", "ssh-dss", "dsa-2048", "ssh-ed25519",
+		"sk-ssh-ed25519@openssh.com", "ecdsa-sha2-nistp256", "sk-ecdsa-sha2-nistp256@openssh.com",
+		"age-x25519", "aes-128-gcm", "aes-256-cbc", "aes/256-cbc", "fernet", "sha1", "md5",
+	}
+	for _, prof := range []CryptoProfile{pqc, lockdown} {
+		for _, alg := range mustBan {
+			if !prof.IsBanned(alg) {
+				t.Fatalf("%s must ban %q", prof.Name, alg)
+			}
+		}
+		for _, okAlg := range []string{"x25519mlkem768", "age-x25519-pq", "ML-DSA-65", "ml-dsa-65-ssh", "HS256", "aes-256-gcm"} {
+			if prof.IsBanned(okAlg) {
+				t.Fatalf("%s must not ban %q", prof.Name, okAlg)
+			}
+		}
+		if prof.IsCompliant("sign.ssh", "ssh-ed25519") {
+			t.Fatalf("%s must reject ssh-ed25519 in sign.ssh", prof.Name)
+		}
+		if !prof.IsCompliant("sign.ssh", "ml-dsa-65-ssh") {
+			t.Fatalf("%s must allow ml-dsa-65-ssh in sign.ssh", prof.Name)
+		}
+		if !prof.IsCompliant("sign.tls", "ML-DSA-65") || prof.IsCompliant("sign.tls", "ECDSA-P256") {
+			t.Fatalf("%s sign.tls compliance mismatch", prof.Name)
+		}
+		if !prof.IsCompliant("aead", "aes-256-gcm") || !prof.IsCompliant("kex", "x25519mlkem768") {
+			t.Fatalf("%s aead/kex compliance mismatch", prof.Name)
+		}
+	}
+
+	if tgt, ok := pqc.TargetForSlot("sign.software"); !ok || tgt != "ML-DSA-65" {
+		t.Fatalf("pqc-evict-2026 sign.software target got (%q, %v)", tgt, ok)
+	}
+	if !pqc.IsCompliant("sign.software", "ML-DSA-65") || !pqc.IsCompliant("sign.software", "HS256") {
+		t.Fatalf("pqc-evict-2026 sign.software should allow ML-DSA-65 and HS256")
+	}
+	if !pqc.IsCompliant("sign.hardware", "ML-DSA-65") || !pqc.IsCompliant("sign.hardware", "HS256") {
+		t.Fatalf("pqc-evict-2026 sign.hardware should allow ML-DSA-65 and HS256")
+	}
+	if !pqc.IsCompliant("kex", "mlkem768x25519-sha256") || !pqc.IsCompliant("kex", "sntrup761x25519-sha512") {
+		t.Fatalf("pqc-evict-2026 kex should allow hybrid PQ KEX variants")
+	}
+	if !pqc.IsCompliant("backup", "age-x25519-pq") || !pqc.IsCompliant("backup", "aes-256-gcm") || pqc.IsCompliant("backup", "age-x25519") {
+		t.Fatalf("pqc-evict-2026 backup compliance mismatch")
+	}
+	if tgt, ok := lockdown.TargetForSlot("sign.software"); !ok || tgt != "HS256" {
+		t.Fatalf("symmetric-lockdown sign.software target got (%q, %v)", tgt, ok)
+	}
+	if tgt, ok := lockdown.TargetForSlot("sign.hardware"); !ok || tgt != "ML-DSA-65" {
+		t.Fatalf("symmetric-lockdown sign.hardware target got (%q, %v)", tgt, ok)
+	}
+	if !lockdown.IsCompliant("sign.hardware", "ML-DSA-65") || !lockdown.IsCompliant("sign.hardware", "HS256") {
+		t.Fatalf("symmetric-lockdown sign.hardware should allow ML-DSA-65 and HS256")
+	}
+}
+
+func TestMatchAlgPatternPathAgnostic(t *testing.T) {
+	cases := []struct {
+		pattern string
+		value   string
+		want    bool
+	}{
+		{pattern: "*-cbc", value: "aes-256-cbc", want: true},
+		{pattern: "*-cbc", value: "aes/256-cbc", want: true},
+		{pattern: "*-cbc", value: "tls/aes/128-cbc", want: true},
+		{pattern: "rsa*", value: "rsa/2048", want: true},
+		{pattern: "a[0-9]b", value: "a5b", want: false},
+		{pattern: "a[0-9]b", value: "a[0-9]b", want: true},
+		{pattern: "aes-?", value: "aes-1", want: false},
+		{pattern: "aes-?", value: "aes-?", want: true},
+		{pattern: `a\*b`, value: "a*b", want: false},
+		{pattern: `a\*b`, value: `a\xyzb`, want: true},
+		{pattern: "x25519", value: "x25519mlkem768", want: false},
+		{pattern: "age-x25519", value: "age-x25519-pq", want: false},
+		{pattern: "dsa*", value: "ml-dsa-65", want: false},
+	}
+	for _, tc := range cases {
+		if got := matchAlgPattern(tc.pattern, tc.value); got != tc.want {
+			t.Fatalf("matchAlgPattern(%q, %q) = %v, want %v", tc.pattern, tc.value, got, tc.want)
+		}
+	}
+}
+
 func TestResolveCustomProfileFile(t *testing.T) {
 	dir := t.TempDir()
 	validPath := filepath.Join(dir, "custom.json")

@@ -213,3 +213,38 @@ func TestSSHHostConnectorRotationAndRollback(t *testing.T) {
 		t.Fatalf("expected rollback to delete staged SSH key")
 	}
 }
+
+func TestSSHHostConnectorRejectsUnsupportedTargetAlg(t *testing.T) {
+	dir := t.TempDir()
+	conn := &SSHHostConnector{}
+	for _, tc := range []struct {
+		alg    string
+		dryRun bool
+	}{
+		{alg: "ml-dsa-65-ssh", dryRun: false},
+		{alg: "ml-dsa-65-ssh", dryRun: true},
+		{alg: "ssh-rsa", dryRun: false},
+		{alg: "", dryRun: false},
+	} {
+		req := SwapRequest{
+			Asset: inventory.Asset{
+				ID:       "ssh-pqc",
+				Slot:     "sign.ssh",
+				Metadata: map[string]string{"outputDir": dir},
+			},
+			TargetAlg: tc.alg,
+			NewKeyID:  "rejected-key",
+			DryRun:    tc.dryRun,
+		}
+		if _, err := conn.Stage(context.Background(), req); err == nil {
+			t.Fatalf("expected Stage to reject targetAlg=%q (dryRun=%v)", tc.alg, tc.dryRun)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected no key files created for rejected algorithms, got %d", len(entries))
+	}
+}

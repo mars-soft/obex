@@ -8,7 +8,8 @@ import java.util.UUID
 data class PairedNode(
     val host: String,
     val spkiPinHex: String,
-    val deviceId: String
+    val deviceId: String,
+    val pqAuth: Boolean = false
 )
 
 data class PairingInvite(
@@ -82,6 +83,7 @@ object PairingStore {
             .putString("host", node.host)
             .putString("pin", node.spkiPinHex)
             .putString("deviceId", node.deviceId)
+            .putBoolean("pqAuth", node.pqAuth)
             .apply()
     }
 
@@ -90,11 +92,13 @@ object PairingStore {
         val host = sp.getString("host", null) ?: return null
         val pin = sp.getString("pin", null) ?: return null
         val dev = sp.getString("deviceId", null) ?: return null
-        return PairedNode(host = host, spkiPinHex = pin, deviceId = dev)
+        val pqAuth = sp.getBoolean("pqAuth", false)
+        return PairedNode(host = host, spkiPinHex = pin, deviceId = dev, pqAuth = pqAuth)
     }
 
     fun clear(ctx: Context) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        CryptoKeystore.clearDeviceMacKey(ctx)
     }
 
     fun getOrCreateDeviceId(ctx: Context): String {

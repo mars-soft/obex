@@ -181,9 +181,10 @@ object ObexSheet {
         val rsaCount = items.count { InventoryParser.isRsaAlg(it.currentAlg) }
         val pubKeyCount = items.count { InventoryParser.isPublicKeyAlg(it.currentAlg) }
         val modes = listOf(
-            Triple("pq-hybrid-2026", "Standard", "Default posture · upgrades RSA and legacy ciphers to Ed25519 + post-quantum TLS"),
+            Triple("pq-hybrid-2026", "Standard", "Default posture · upgrades RSA and legacy ciphers to PQ-hybrid TLS + modern keys"),
             Triple("rsa-evict-2026", "RSA compromised", "Emergency · flags all $rsaCount RSA keys & code findings for immediate replacement"),
-            Triple("symmetric-lockdown", "All public-key crypto compromised", "Max emergency · flags all $pubKeyCount public-key assets (RSA, ECDSA, Ed25519)")
+            Triple("pqc-evict-2026", "RSA + ECC compromised", "Immediate RSA + ECC eviction → ML-DSA-65 + PQ TLS · flags all $pubKeyCount classical public-key assets"),
+            Triple("symmetric-lockdown", "All public-key crypto compromised", "Max emergency · replaces all $pubKeyCount public-key assets with 256-bit symmetric secrets & PQ primitives")
         )
         createSheet(activity) { box ->
             val d = { v: Int -> ObexTheme.dp(activity, v) }

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -19,6 +18,18 @@ type CryptoProfile struct {
 	Description string                `json:"description"`
 	Banned      []string              `json:"banned"`
 	Slots       map[string]SlotPolicy `json:"slots"`
+}
+
+func pqcEvictBanned() []string {
+	return []string{
+		"rsa*", "rs256", "rs384", "rs512", "ps256", "ps384", "ps512",
+		"es256", "es384", "es512", "ecdsa*", "ed25519", "ed448", "eddsa",
+		"x25519", "x448", "p-256", "p-384", "p-521", "p256", "p384", "p521",
+		"prime256v1", "secp256*", "secp384*", "secp521*", "curve25519", "ecdh*",
+		"ssh-rsa", "rsa-sha2-*", "ssh-dss", "dsa*", "ssh-ed25519", "sk-ssh-ed25519*",
+		"ecdsa-sha2-*", "sk-ecdsa-sha2-*",
+		"age-x25519", "aes-128-*", "*-cbc", "fernet", "sha1", "md5",
+	}
 }
 
 func BuiltinProfiles() map[string]CryptoProfile {
@@ -57,17 +68,34 @@ func BuiltinProfiles() map[string]CryptoProfile {
 				"backup":        {Preferred: []string{"age-x25519"}, Allowed: []string{"age-x25519", "aes-256-gcm"}},
 			},
 		},
+		"pqc-evict-2026": {
+			Name:        "pqc-evict-2026",
+			Version:     1,
+			Description: "Immediate RSA + ECC eviction: bans RSA, ECDSA, Ed25519, and classical X25519; requires ML-DSA-65, HS256, AES-256-GCM, and X25519MLKEM768.",
+			Banned:      pqcEvictBanned(),
+			Slots: map[string]SlotPolicy{
+				"kex":           {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768", "mlkem768x25519-sha256", "sntrup761x25519-sha512"}},
+				"sign.software": {Preferred: []string{"ML-DSA-65"}, Allowed: []string{"ML-DSA-65", "HS256"}},
+				"sign.hardware": {Preferred: []string{"ML-DSA-65"}, Allowed: []string{"ML-DSA-65", "HS256"}},
+				"sign.tls":      {Preferred: []string{"ML-DSA-65"}, Allowed: []string{"ML-DSA-65"}},
+				"sign.ssh":      {Preferred: []string{"ml-dsa-65-ssh"}, Allowed: []string{"ml-dsa-65-ssh"}},
+				"aead":          {Preferred: []string{"aes-256-gcm"}, Allowed: []string{"aes-256-gcm", "xchacha20-poly1305"}},
+				"mac":           {Preferred: []string{"HS256"}, Allowed: []string{"HS256", "HMAC-SHA256"}},
+				"tunnel":        {Preferred: []string{"wireguard-psk256"}, Allowed: []string{"wireguard-psk256"}},
+				"backup":        {Preferred: []string{"age-x25519-pq"}, Allowed: []string{"age-x25519-pq", "aes-256-gcm"}},
+			},
+		},
 		"symmetric-lockdown": {
 			Name:        "symmetric-lockdown",
 			Version:     1,
 			Description: "Emergency asymmetric break mode: forces 256-bit symmetric and PQ primitives everywhere possible.",
-			Banned:      []string{"rsa*", "rs256", "ps256", "es256", "ecdsa*", "ed25519", "eddsa", "x25519", "aes-128-*", "*-cbc", "fernet"},
+			Banned:      pqcEvictBanned(),
 			Slots: map[string]SlotPolicy{
 				"kex":           {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768"}},
 				"sign.software": {Preferred: []string{"HS256"}, Allowed: []string{"HS256", "ML-DSA-65"}},
-				"sign.hardware": {Preferred: []string{"ML-DSA-65"}, Allowed: []string{"ML-DSA-65"}},
+				"sign.hardware": {Preferred: []string{"ML-DSA-65"}, Allowed: []string{"ML-DSA-65", "HS256"}},
 				"sign.tls":      {Preferred: []string{"ML-DSA-65"}, Allowed: []string{"ML-DSA-65"}},
-				"sign.ssh":      {Preferred: []string{"ssh-ed25519"}, Allowed: []string{"ssh-ed25519"}},
+				"sign.ssh":      {Preferred: []string{"ml-dsa-65-ssh"}, Allowed: []string{"ml-dsa-65-ssh"}},
 				"aead":          {Preferred: []string{"aes-256-gcm"}, Allowed: []string{"aes-256-gcm", "xchacha20-poly1305"}},
 				"mac":           {Preferred: []string{"HS256"}, Allowed: []string{"HS256", "HMAC-SHA256"}},
 				"tunnel":        {Preferred: []string{"wireguard-psk256"}, Allowed: []string{"wireguard-psk256"}},
@@ -96,17 +124,38 @@ func Resolve(nameOrPath string) (CryptoProfile, error) {
 	return p, nil
 }
 
+func matchAlgPattern(pattern, value string) bool {
+	pi, vi := 0, 0
+	starIdx, matchIdx := -1, 0
+	for vi < len(value) {
+		if pi < len(pattern) && pattern[pi] == value[vi] {
+			pi++
+			vi++
+		} else if pi < len(pattern) && pattern[pi] == '*' {
+			starIdx = pi
+			matchIdx = vi
+			pi++
+		} else if starIdx != -1 {
+			pi = starIdx + 1
+			matchIdx++
+			vi = matchIdx
+		} else {
+			return false
+		}
+	}
+	for pi < len(pattern) && pattern[pi] == '*' {
+		pi++
+	}
+	return pi == len(pattern)
+}
+
 func (p CryptoProfile) IsBanned(alg string) bool {
 	norm := strings.ToLower(strings.TrimSpace(alg))
 	if norm == "" {
 		return false
 	}
 	for _, pat := range p.Banned {
-		matched, err := filepath.Match(strings.ToLower(pat), norm)
-		if err == nil && matched {
-			return true
-		}
-		if strings.HasSuffix(pat, "*") && strings.HasPrefix(norm, strings.ToLower(strings.TrimSuffix(pat, "*"))) {
+		if matchAlgPattern(strings.ToLower(strings.TrimSpace(pat)), norm) {
 			return true
 		}
 	}

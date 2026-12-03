@@ -1,83 +1,130 @@
 package dev.obex.mobile
 
+import android.content.Context
+import obexcore.Obexcore
+import obexcore.StreamHandle
+import obexcore.StreamListener
 import org.json.JSONObject
 import java.io.IOException
-import java.net.URL
-import java.security.SecureRandom
-import java.security.cert.CertificateException
-import java.security.cert.X509Certificate
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import javax.net.ssl.HostnameVerifier
-import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.SSLContext
-import javax.net.ssl.X509TrustManager
 
 class ObexClient(
+    context: Context,
     private val host: String,
-    private val spkiPinHex: String
+    private val spkiPinHex: String,
+    private val pqAuth: Boolean = false
 ) {
-    private val sslSocketFactory = buildPinnedSSLContext(spkiPinHex).socketFactory
-    private val pinnedVerifier = HostnameVerifier { _, _ -> true }
+    private data class RawNodeResponse(
+        val status: Int,
+        val body: String,
+        val nextNonce: String,
+        val serverMac: String,
+        val tlsCurve: String,
+        val tlsEkm: String
+    )
+
+    private val appContext = context.applicationContext
     private val cachedNonce = AtomicReference<String?>(null)
 
     fun seedNonce(nonce: String?) {
-        if (!nonce.isNullOrBlank()) {
+        if (CryptoKeystore.isValidNonce(nonce)) {
             cachedNonce.set(nonce)
         }
     }
 
     fun completePairing(token: String, deviceId: String, deviceName: String, publicPem: String): JSONObject {
-        val body = JSONObject()
-            .put("token", token)
-            .put("deviceId", deviceId)
-            .put("name", deviceName)
-            .put("alg", "ES256")
-            .put("publicPem", publicPem)
-        return request("POST", "/api/v1/pair/complete", body.toString().toByteArray(Charsets.UTF_8), null)
-    }
-
-    fun openSignedStream(deviceId: String, lastEventId: String): HttpsURLConnection {
-        val nonce = takeNonce()
-        val sig = CryptoKeystore.signCommand("stream", nonce, ByteArray(0))
-        val url = URL("https://$host/api/v1/stream")
-        return (url.openConnection() as HttpsURLConnection).apply {
-            sslSocketFactory = this@ObexClient.sslSocketFactory
-            hostnameVerifier = pinnedVerifier
-            requestMethod = "GET"
-            connectTimeout = 5_000
-            readTimeout = 45_000
-            setRequestProperty("Accept", "text/event-stream")
-            setRequestProperty("Cache-Control", "no-cache")
-            setRequestProperty("Last-Event-ID", lastEventId)
-            setRequestProperty("X-Obex-Device", deviceId)
-            setRequestProperty("X-Obex-Nonce", nonce)
-            setRequestProperty("X-Obex-Signature", sig)
+        val macKey = CryptoKeystore.deriveDeviceMacKey(token, deviceId)
+        try {
+            val raw = try {
+                Obexcore.pinnedNodePairComplete(
+                    "https://$host/api/v1/pair/complete",
+                    spkiPinHex,
+                    token,
+                    deviceId,
+                    deviceName,
+                    "ES256+HS256",
+                    publicPem,
+                    15_000L
+                )
+            } catch (e: Exception) {
+                throw IOException(e.message ?: "Node pairing failed", e)
+            }
+            val res = parseNodeResponse(raw)
+            if (!CryptoKeystore.verifyPairAck(macKey, deviceId, res.nextNonce, res.tlsEkm, res.serverMac)) {
+                throw IOException("Server pairing MAC verification failed")
+            }
+            seedNonce(res.nextNonce)
+            CryptoKeystore.saveDeviceMacKey(appContext, deviceId, macKey)
+            return JSONObject(res.body.ifBlank { "{}" })
+        } finally {
+            macKey.fill(0)
         }
     }
 
-    fun signedGet(action: String, path: String, deviceId: String, readTimeoutMs: Int = 15_000): JSONObject {
-        val nonce = takeNonce()
-        val sig = CryptoKeystore.signCommand(action, nonce, ByteArray(0))
-        return try {
-            request("GET", path, null, mapOf(
-                "X-Obex-Device" to deviceId,
-                "X-Obex-Nonce" to nonce,
-                "X-Obex-Signature" to sig
-            ), readTimeoutMs)
-        } catch (e: IOException) {
-            if (e.message?.contains("nonce", ignoreCase = true) == true) {
-                val fresh = fetchFreshNonce()
-                val retrySig = CryptoKeystore.signCommand(action, fresh, ByteArray(0))
-                request("GET", path, null, mapOf(
-                    "X-Obex-Device" to deviceId,
-                    "X-Obex-Nonce" to fresh,
-                    "X-Obex-Signature" to retrySig
-                ), readTimeoutMs)
-            } else {
-                throw e
+    fun openSignedStream(
+        deviceId: String,
+        lastEventId: String,
+        onConnected: () -> Unit,
+        onEvent: (String, String, String) -> Unit,
+        onError: (Boolean, String) -> Unit
+    ): StreamHandle {
+        val macKey = requireMacKey(deviceId)
+        val nonce = fetchFreshNonce()
+        val sig = CryptoKeystore.signCommand("stream", nonce, ByteArray(0))
+        val headers = JSONObject()
+            .put("Accept", "text/event-stream")
+            .put("Cache-Control", "no-cache")
+            .put("Last-Event-ID", lastEventId)
+            .put("X-Obex-Device", deviceId)
+            .put("X-Obex-Nonce", nonce)
+            .put("X-Obex-Signature", sig)
+        if (macKey != null) {
+            headers.put("X-Obex-Mac", CryptoKeystore.macCommand(macKey, "stream", nonce, ByteArray(0)))
+        }
+        val handleRef = AtomicReference<StreamHandle?>(null)
+        val rejected = AtomicBoolean(false)
+        val listener = object : StreamListener {
+            override fun onConnected(serverMac: String?, tlsEkm: String?): Boolean {
+                if (macKey != null) {
+                    val ok = CryptoKeystore.verifyStreamAck(macKey, nonce, tlsEkm.orEmpty(), serverMac.orEmpty())
+                    macKey.fill(0)
+                    if (!ok) {
+                        rejected.set(true)
+                        handleRef.get()?.close()
+                        onError(true, "Server stream MAC verification failed — re-pair required")
+                        return false
+                    }
+                }
+                onConnected()
+                return true
+            }
+
+            override fun onEvent(id: String?, eventType: String?, data: String?) {
+                if (rejected.get()) return
+                onEvent(id.orEmpty(), eventType.orEmpty(), data.orEmpty())
+            }
+
+            override fun onError(fatal: Boolean, message: String?) {
+                macKey?.fill(0)
+                onError(fatal, message.orEmpty())
             }
         }
+        val handle = Obexcore.startPinnedNodeStream(
+            "https://$host/api/v1/stream",
+            spkiPinHex,
+            headers.toString(),
+            listener
+        )
+        handleRef.set(handle)
+        if (rejected.get()) {
+            handle.close()
+        }
+        return handle
     }
+
+    fun signedGet(action: String, path: String, deviceId: String, readTimeoutMs: Int = 15_000): JSONObject =
+        signedRequest("GET", action, path, null, deviceId, readTimeoutMs)
 
     fun signedPost(
         action: String,
@@ -85,93 +132,127 @@ class ObexClient(
         payload: JSONObject,
         deviceId: String,
         readTimeoutMs: Int = 15_000
+    ): JSONObject =
+        signedRequest("POST", action, path, payload.toString(), deviceId, readTimeoutMs)
+
+    private fun requireMacKey(deviceId: String): ByteArray? {
+        val key = CryptoKeystore.loadDeviceMacKey(appContext, deviceId)
+        if (pqAuth && key == null) {
+            throw IOException("Device MAC key missing — re-pair required")
+        }
+        return key
+    }
+
+    private fun signedRequest(
+        method: String,
+        action: String,
+        path: String,
+        bodyStr: String?,
+        deviceId: String,
+        readTimeoutMs: Int
     ): JSONObject {
-        val bodyBytes = payload.toString().toByteArray(Charsets.UTF_8)
-        val nonce = takeNonce()
-        val sig = CryptoKeystore.signCommand(action, nonce, bodyBytes)
-        return try {
-            request("POST", path, bodyBytes, mapOf(
+        val macKey = requireMacKey(deviceId)
+        val bodyBytes = bodyStr?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
+        fun executeWithNonce(nonce: String): JSONObject {
+            val sig = CryptoKeystore.signCommand(action, nonce, bodyBytes)
+            val headers = linkedMapOf(
                 "X-Obex-Device" to deviceId,
                 "X-Obex-Nonce" to nonce,
                 "X-Obex-Signature" to sig
-            ), readTimeoutMs)
-        } catch (e: IOException) {
-            if (e.message?.contains("nonce", ignoreCase = true) == true) {
-                val fresh = fetchFreshNonce()
-                val retrySig = CryptoKeystore.signCommand(action, fresh, bodyBytes)
-                request("POST", path, bodyBytes, mapOf(
-                    "X-Obex-Device" to deviceId,
-                    "X-Obex-Nonce" to fresh,
-                    "X-Obex-Signature" to retrySig
-                ), readTimeoutMs)
-            } else {
-                throw e
+            )
+            if (macKey != null) {
+                headers["X-Obex-Mac"] = CryptoKeystore.macCommand(macKey, action, nonce, bodyBytes)
             }
+            val res = rawRequest(method, path, bodyStr, headers, readTimeoutMs)
+            if (macKey != null && !CryptoKeystore.verifyServerMac(
+                    macKey,
+                    res.status,
+                    action,
+                    nonce,
+                    res.nextNonce,
+                    res.body.toByteArray(Charsets.UTF_8),
+                    res.tlsEkm,
+                    res.serverMac
+                )
+            ) {
+                throw IOException("Server response MAC verification failed")
+            }
+            seedNonce(res.nextNonce)
+            return JSONObject(res.body.ifBlank { "{}" })
+        }
+        try {
+            return try {
+                executeWithNonce(takeNonce())
+            } catch (e: IOException) {
+                if (e.message?.contains("nonce", ignoreCase = true) == true) {
+                    executeWithNonce(fetchFreshNonce())
+                } else {
+                    throw e
+                }
+            }
+        } finally {
+            macKey?.fill(0)
         }
     }
 
     private fun takeNonce(): String = cachedNonce.getAndSet(null) ?: fetchFreshNonce()
 
     private fun fetchFreshNonce(): String {
-        val resp = request("POST", "/api/v1/auth/challenge", ByteArray(0), null)
-        return resp.getString("nonce")
+        val res = rawRequest("POST", "/api/v1/auth/challenge", "", emptyMap(), 15_000)
+        val nonce = JSONObject(res.body).optString("nonce", "")
+        if (!CryptoKeystore.isValidNonce(nonce)) {
+            throw IOException("Invalid challenge nonce")
+        }
+        return nonce
     }
 
-    private fun request(
+    private fun rawRequest(
         method: String,
         path: String,
-        body: ByteArray?,
-        headers: Map<String, String>?,
-        readTimeoutMs: Int = 15_000
-    ): JSONObject {
-        val url = URL("https://$host$path")
-        val conn = (url.openConnection() as HttpsURLConnection).apply {
-            sslSocketFactory = this@ObexClient.sslSocketFactory
-            hostnameVerifier = pinnedVerifier
-            requestMethod = method
-            connectTimeout = 5_000
-            readTimeout = readTimeoutMs
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Connection", "keep-alive")
-            headers?.forEach { (k, v) -> setRequestProperty(k, v) }
-            if (body != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-            }
+        body: String?,
+        headers: Map<String, String>,
+        readTimeoutMs: Int
+    ): RawNodeResponse {
+        val headersObj = JSONObject()
+        headersObj.put("Accept", "application/json")
+        for ((k, v) in headers) {
+            headersObj.put(k, v)
         }
         if (body != null) {
-            conn.outputStream.use { it.write(body) }
+            headersObj.put("Content-Type", "application/json")
         }
-        val code = conn.responseCode
-        val next = conn.getHeaderField("X-Obex-Next-Nonce")
-        if (!next.isNullOrBlank()) {
-            cachedNonce.set(next)
+        val raw = try {
+            Obexcore.pinnedNodeRequest(
+                method,
+                "https://$host$path",
+                spkiPinHex,
+                headersObj.toString(),
+                body.orEmpty(),
+                readTimeoutMs.toLong()
+            )
+        } catch (e: Exception) {
+            throw IOException(e.message ?: "Node request failed", e)
         }
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "{}"
-        if (code !in 200..299) {
-            conn.disconnect()
-            val msg = runCatching { JSONObject(text).optString("error") }.getOrDefault("").ifBlank { "Request failed ($code)" }
-            throw IOException(msg)
-        }
-        return JSONObject(text)
+        return parseNodeResponse(raw)
     }
 
-    private fun buildPinnedSSLContext(expectedPinHex: String): SSLContext {
-        val tm = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
-            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-                if (chain.isEmpty()) throw CertificateException("no server certificate")
-                val spki = chain[0].publicKey.encoded
-                val actualPin = CryptoKeystore.sha256Hex(spki)
-                if (!actualPin.equals(expectedPinHex, ignoreCase = true)) {
-                    throw CertificateException("SPKI pin mismatch")
-                }
-            }
-            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    private fun parseNodeResponse(raw: String): RawNodeResponse {
+        val env = JSONObject(raw)
+        val status = env.optInt("status", 0)
+        val respBody = env.optString("body", "")
+        if (status !in 200..299) {
+            val msg = runCatching { JSONObject(respBody).optString("error") }
+                .getOrDefault("")
+                .ifBlank { "Request failed ($status)" }
+            throw IOException(msg)
         }
-        return SSLContext.getInstance("TLSv1.3").apply {
-            init(null, arrayOf(tm), SecureRandom())
-        }
+        return RawNodeResponse(
+            status = status,
+            body = respBody,
+            nextNonce = env.optString("nextNonce", ""),
+            serverMac = env.optString("serverMac", ""),
+            tlsCurve = env.optString("tlsCurve", ""),
+            tlsEkm = env.optString("tlsEkm", "")
+        )
     }
 }
