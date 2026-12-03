@@ -1,18 +1,23 @@
 package dev.obex.mobile
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 object ObexTheme {
@@ -73,9 +78,32 @@ object ObexTheme {
 
     fun styleCta(ctx: Context, btn: Button, fill: Int, textColor: Int, enabled: Boolean) {
         btn.isEnabled = enabled
+        if (!enabled) {
+            btn.animate().cancel()
+            btn.scaleX = 1f
+            btn.scaleY = 1f
+        }
         btn.setTextColor(if (enabled) textColor else inkMute)
-        btn.background = roundedBg(ctx, if (enabled) fill else surfaceMuted, 8)
+        val content = roundedBg(ctx, if (enabled) fill else surfaceMuted, 8)
+        if (!enabled) {
+            btn.background = content
+            return
+        }
+        val rippleColor = if (fill == ink) Color.parseColor("#3306070D") else Color.parseColor("#38F4EFE9")
+        val mask = roundedBg(ctx, Color.WHITE, 8)
+        btn.background = RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
     }
+
+    fun boundedScrollView(ctx: Context, maxHeightFraction: Float): ScrollView =
+        object : ScrollView(ctx) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val maxH = (ctx.resources.displayMetrics.heightPixels * maxHeightFraction).toInt().coerceAtLeast(dp(ctx, 160))
+                val capped = MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST)
+                super.onMeasure(widthMeasureSpec, capped)
+            }
+        }.apply {
+            isVerticalScrollBarEnabled = false
+        }
 
     fun ctaButton(ctx: Context, label: String, fill: Int, textColor: Int, onClick: () -> Unit): Button =
         Button(ctx).apply {
@@ -88,7 +116,17 @@ object ObexTheme {
             minimumHeight = dp(ctx, 52)
             setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14))
             styleCta(ctx, this, fill, textColor, true)
-            setOnClickListener { onClick() }
+            setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> if (v.isEnabled) v.animate().scaleX(0.975f).scaleY(0.975f).setDuration(70L).start()
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+                }
+                false
+            }
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onClick()
+            }
         }
 
     fun disclosureRow(

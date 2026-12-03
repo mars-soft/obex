@@ -37,7 +37,12 @@ object BiometricGate {
         )
     }
 
-    fun confirmLockPlaybook(activity: Activity, playbookName: String, onApproved: () -> Unit) {
+    fun confirmLockPlaybook(
+        activity: Activity,
+        playbookName: String,
+        onError: (String) -> Unit = {},
+        onApproved: () -> Unit
+    ) {
         val bm = activity.getSystemService(BiometricManager::class.java)
         val allowed = BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -53,6 +58,11 @@ object BiometricGate {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                         onApproved()
                     }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED && errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
+                            onError(errString.toString())
+                        }
+                    }
                 })
             return
         }
@@ -66,7 +76,12 @@ object BiometricGate {
         )
     }
 
-    fun confirmBreakGlass(activity: Activity, playbookName: String, onApproved: () -> Unit) {
+    fun confirmBreakGlass(
+        activity: Activity,
+        playbookName: String,
+        onError: (String) -> Unit = {},
+        onApproved: () -> Unit
+    ) {
         val bm = activity.getSystemService(BiometricManager::class.java)
         val allowed = BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -82,6 +97,11 @@ object BiometricGate {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                         onApproved()
                     }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED && errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
+                            onError(errString.toString())
+                        }
+                    }
                 })
             return
         }
@@ -95,7 +115,13 @@ object BiometricGate {
         )
     }
 
-    fun authenticateForVault(activity: Activity, title: String, subtitle: String, onApproved: () -> Unit) {
+    fun authenticateForVault(
+        activity: Activity,
+        title: String,
+        subtitle: String,
+        onError: (String) -> Unit = {},
+        onApproved: () -> Unit
+    ) {
         val bm = activity.getSystemService(BiometricManager::class.java)
         val allowed = BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -110,6 +136,11 @@ object BiometricGate {
                 .authenticate(CancellationSignal(), activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                         onApproved()
+                    }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED && errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
+                            onError(errString.toString())
+                        }
                     }
                 })
             return
