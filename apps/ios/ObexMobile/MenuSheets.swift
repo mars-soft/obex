@@ -6,6 +6,7 @@ enum ActiveSheet: Identifiable {
     case vault
     case incidentMode
     case nodeStatus
+    case swapReport(SwapReportModel, animate: Bool)
     case asset(InventoryItem)
     case confirmPair(rawURI: String, targetHost: String, pinPrefix: String)
 
@@ -16,6 +17,7 @@ enum ActiveSheet: Identifiable {
         case .vault: return "vault"
         case .incidentMode: return "incidentMode"
         case .nodeStatus: return "nodeStatus"
+        case .swapReport(_, let anim): return "swapReport-\(anim)"
         case .asset(let item): return "asset-\(item.id)"
         case .confirmPair(let uri, _, _): return "confirmPair-\(uri)"
         }

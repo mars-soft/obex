@@ -9,6 +9,7 @@ struct InventoryView: View {
     let armedPlaybookCount: Int
     let onSwap: ([String], Bool, Bool) -> Void
     let onCancelJob: () -> Void
+    let onOpenLastReport: () -> Void
     let onOpenProtectionLevel: () -> Void
     let onOpenBreakGlass: () -> Void
     let onCopyAgentBrief: () -> Void
@@ -99,11 +100,14 @@ struct InventoryView: View {
             }
 
             if !whisperText.isEmpty {
-                Text(whisperText)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(ObexTheme.inkMute)
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 8)
+                Button(action: onOpenLastReport) {
+                    Text(whisperText)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(ObexTheme.inkMute)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 8)
+                }
+                .buttonStyle(.plain)
             }
 
             segmentTabs

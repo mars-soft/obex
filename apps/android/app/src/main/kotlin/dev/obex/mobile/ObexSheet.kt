@@ -14,9 +14,7 @@ import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
-import org.json.JSONObject
 
 object ObexSheet {
     fun showMenu(
@@ -173,139 +171,6 @@ object ObexSheet {
                 box.addView(r)
             }
         }.show()
-    }
-
-    fun showSwapReport(
-        activity: Activity,
-        report: JSONObject,
-        retryableIds: List<String> = emptyList(),
-        onRotateTested: ((List<String>) -> Unit)? = null,
-        onRetryFailed: ((List<String>) -> Unit)? = null
-    ) {
-        createSheet(activity) { box ->
-            val d = { v: Int -> ObexTheme.dp(activity, v) }
-            val dryRun = report.optBoolean("dryRun")
-            val ok = report.optInt("succeeded")
-            val fail = report.optInt("failed")
-            val skipped = report.optInt("skipped")
-            val titleText = when {
-                dryRun && fail == 0 -> "$ok ready"
-                dryRun -> "$fail failed"
-                fail > 0 && ok == 0 -> "$fail failed"
-                fail > 0 -> "$ok rotated · $fail failed"
-                else -> "$ok rotated"
-            }
-
-            box.setPadding(d(24), d(18), d(24), d(24))
-            box.addView(TextView(activity).apply {
-                text = titleText
-                setTextColor(if (fail > 0) ObexTheme.ember else ObexTheme.ink)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
-                typeface = ObexTheme.fontMedium
-            })
-            val profLabel = ObexTheme.profileDisplayName(report.optString("profileName"))
-            val sub = buildString {
-                if (dryRun) append("Dry run · ")
-                append(profLabel)
-                if (skipped > 0) append(" · $skipped skipped")
-            }
-            box.addView(TextView(activity).apply {
-                text = sub
-                setTextColor(ObexTheme.inkMute)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setPadding(0, d(4), 0, d(14))
-            })
-
-            val scroll = ScrollView(activity)
-            val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            val arr = report.optJSONArray("results")
-            val passedIds = mutableListOf<String>()
-            var shown = 0
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val r = arr.getJSONObject(i)
-                    val st = r.optString("status")
-                    if (st == "skipped") continue
-                    if (st == "ok") passedIds.add(r.optString("assetId"))
-                    if (shown > 0) list.addView(ObexTheme.divider(activity))
-                    shown++
-                    val row = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(0, d(10), 0, d(10))
-                    }
-                    val top = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                    }
-                    top.addView(TextView(activity).apply {
-                        text = r.optString("assetName")
-                        setTextColor(ObexTheme.ink)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                        typeface = ObexTheme.fontMedium
-                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                    top.addView(TextView(activity).apply {
-                        text = if (st == "ok") "✓" else "!"
-                        setTextColor(if (st == "ok") ObexTheme.live else ObexTheme.ember)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                        typeface = ObexTheme.fontMedium
-                        setPadding(d(8), 0, 0, 0)
-                    })
-                    row.addView(top, ObexTheme.lpMatch())
-
-                    val alg = "${ObexTheme.formatAlg(r.optString("beforeAlg"))} → ${ObexTheme.formatAlg(r.optString("afterAlg"))}"
-                    val detailText = when {
-                        st != "ok" -> humanError(r.optString("error", r.optString("detail")))
-                        dryRun -> alg
-                        else -> alg
-                    }
-                    row.addView(TextView(activity).apply {
-                        text = detailText
-                        setTextColor(if (st == "ok") ObexTheme.inkMute else ObexTheme.ember)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        typeface = ObexTheme.fontMono
-                        setPadding(0, d(3), 0, 0)
-                    })
-                    list.addView(row)
-                }
-            }
-            if (shown == 0) {
-                list.addView(TextView(activity).apply {
-                    text = "No automated items ran"
-                    setTextColor(ObexTheme.inkMute)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    setPadding(0, d(8), 0, d(8))
-                })
-            }
-            scroll.addView(list)
-            val maxH = (activity.resources.displayMetrics.heightPixels * 0.42f).toInt()
-            box.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, if (shown > 5) maxH else LinearLayout.LayoutParams.WRAP_CONTENT))
-
-            if (dryRun && fail == 0 && passedIds.isNotEmpty() && onRotateTested != null) {
-                val ctaLabel = if (passedIds.size == 1) "Rotate" else "Rotate ${passedIds.size}"
-                box.addView(ObexTheme.ctaButton(activity, ctaLabel, ObexTheme.ink, ObexTheme.inkDark) {
-                    (box.tag as? Dialog)?.dismiss()
-                    onRotateTested(passedIds)
-                }, ObexTheme.lpMatch(top = d(16)))
-            } else if (retryableIds.isNotEmpty() && onRetryFailed != null) {
-                val retryLabel = if (retryableIds.size == 1) "Retry" else "Retry ${retryableIds.size}"
-                box.addView(ObexTheme.ctaButton(activity, retryLabel, ObexTheme.ink, ObexTheme.inkDark) {
-                    (box.tag as? Dialog)?.dismiss()
-                    onRetryFailed(retryableIds)
-                }, ObexTheme.lpMatch(top = d(16)))
-            }
-        }.show()
-    }
-
-    private fun humanError(raw: String): String {
-        val m = raw.lowercase()
-        return when {
-            "stagedpubpath" in m -> "Generate a local SSH key first"
-            "429" in m || "rate limit" in m -> "Rate limited · try again"
-            "401" in m || "403" in m || "unauthorized" in m || "not logged in" in m -> "Sign-in required"
-            "cancelled" in m -> "Cancelled"
-            "not found" in m -> "CLI not installed on host"
-            else -> raw.substringAfterLast("obex: ").trim().ifBlank { "Rotation failed" }
-        }
     }
 
     fun confirmAction(
