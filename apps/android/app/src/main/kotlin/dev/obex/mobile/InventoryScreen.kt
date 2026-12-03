@@ -1,6 +1,7 @@
 package dev.obex.mobile
 
 import android.app.Activity
+import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
@@ -19,6 +20,7 @@ class InventoryScreen(
     private val onCancelJob: () -> Unit,
     private val onOpenLastReport: () -> Unit,
     private val onCopyPath: (String) -> Unit,
+    private val onOpenProtectionLevel: () -> Unit,
     private val onOpenBreakGlass: () -> Unit,
     private val onCopyAgentBrief: () -> Unit
 ) {
@@ -26,7 +28,10 @@ class InventoryScreen(
     val root: LinearLayout
     val actionBar: LinearLayout
 
-    private val incidentBanner: TextView
+    private val modeSelectorBar: LinearLayout
+    private val modeDot: View
+    private val modeNameView: TextView
+    private val modeSwitchView: TextView
     private val summaryCard: LinearLayout
     private val whisperLine: TextView
     private val segmentsRow: LinearLayout
@@ -61,16 +66,46 @@ class InventoryScreen(
             visibility = View.GONE
         }
 
-        incidentBanner = TextView(activity).apply {
-            setTextColor(ObexTheme.ember)
+        modeSelectorBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = d(44)
+            isClickable = true
+            isFocusable = true
+            setPadding(d(14), d(8), d(14), d(8))
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onOpenProtectionLevel()
+            }
+        }
+        modeDot = View(activity).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(ObexTheme.live)
+            }
+        }
+        val modePrefix = TextView(activity).apply {
+            text = "Protection: "
+            setTextColor(ObexTheme.inkMute)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        }
+        modeNameView = TextView(activity).apply {
+            text = "Normal"
+            setTextColor(ObexTheme.ink)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = ObexTheme.fontMedium
+        }
+        modeSwitchView = TextView(activity).apply {
+            text = "Change ▾"
+            setTextColor(ObexTheme.inkDim)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = ObexTheme.fontMedium
-            gravity = Gravity.CENTER
-            setPadding(d(12), d(5), d(12), d(5))
-            background = ObexTheme.roundedBg(activity, ObexTheme.surfaceMuted, 8)
-            visibility = View.GONE
         }
-        stickyTopSection.addView(incidentBanner, ObexTheme.lpMatch(bottom = d(6)))
+        modeSelectorBar.addView(modeDot, LinearLayout.LayoutParams(d(8), d(8)).apply { rightMargin = d(8) })
+        modeSelectorBar.addView(modePrefix)
+        modeSelectorBar.addView(modeNameView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        modeSelectorBar.addView(modeSwitchView)
+        stickyTopSection.addView(modeSelectorBar, ObexTheme.lpMatch(bottom = d(8)))
 
         summaryCard = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         stickyTopSection.addView(summaryCard, ObexTheme.lpMatch())
@@ -210,10 +245,10 @@ class InventoryScreen(
         actionBar.addView(actionSub, ObexTheme.lpMatch(bottom = d(10)))
 
         val btns = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        secondaryActionBtn = ObexTheme.ctaButton(activity, "Dry run", ObexTheme.surfaceMuted, ObexTheme.ink) {
+        secondaryActionBtn = ObexTheme.ctaButton(activity, "Test first", ObexTheme.surfaceMuted, ObexTheme.ink) {
             if (runningJob) onCancelJob() else runSelected(dryRun = true)
         }
-        primaryActionBtn = ObexTheme.ctaButton(activity, "Rotate", ObexTheme.ember, ObexTheme.ink) {
+        primaryActionBtn = ObexTheme.ctaButton(activity, "Rotate", ObexTheme.ink, ObexTheme.inkDark) {
             if (runningJob) onCancelJob() else runSelected(dryRun = false)
         }
         btns.addView(secondaryActionBtn, LinearLayout.LayoutParams(0, d(46), 1f).apply { rightMargin = d(8) })
@@ -272,12 +307,14 @@ class InventoryScreen(
     }
 
     private fun redraw() {
-        if (activeProfileId == "pq-hybrid-2026") {
-            incidentBanner.visibility = View.GONE
-        } else {
-            incidentBanner.visibility = View.VISIBLE
-            incidentBanner.text = "Incident mode: ${ObexTheme.profileDisplayName(activeProfileId)}"
-        }
+        PolicySheet.updateHomeSelector(
+            activity = activity,
+            bar = modeSelectorBar,
+            dot = modeDot,
+            nameView = modeNameView,
+            switchView = modeSwitchView,
+            profileId = activeProfileId
+        )
 
         val hasAuto = allItems.any { it.canAutoRotate }
         groupBtn.text = "By ${groupBy.label}"
@@ -420,12 +457,12 @@ class InventoryScreen(
         listContainer.setPadding(0, 0, 0, ObexTheme.dp(activity, if (show) 128 else 24))
         if (show) {
             val nonAutoVisible = filteredItems().count { !it.canAutoRotate }
-            actionTitle.text = "$n auto ${if (n == 1) "key" else "keys"} selected"
+            actionTitle.text = "$n one-tap ${if (n == 1) "key" else "keys"} selected"
             actionSub.text = if (nonAutoVisible > 0) "$nonAutoVisible manual/guided items skipped" else "Ready to rotate"
             secondaryActionBtn.visibility = View.VISIBLE
-            secondaryActionBtn.text = "Dry run"
+            secondaryActionBtn.text = "Test first"
             primaryActionBtn.text = "Rotate $n"
-            ObexTheme.styleCta(activity, primaryActionBtn, ObexTheme.ember, ObexTheme.ink, true)
+            ObexTheme.styleCta(activity, primaryActionBtn, ObexTheme.ink, ObexTheme.inkDark, true)
         }
     }
 }

@@ -18,7 +18,7 @@ struct PairScreenView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 24)
 
-            Text(rePairing ? "Change node" : "Pair a node")
+            Text(rePairing ? "Switch computer" : "Connect computer")
                 .font(.system(size: 24, weight: .medium))
                 .foregroundStyle(ObexTheme.ink)
                 .padding(.bottom, 28)
@@ -61,7 +61,7 @@ struct PairScreenView: View {
             .padding(.bottom, 10)
 
             ObexCTAButton(
-                title: "Open Break Glass (Offline Vault)",
+                title: "Emergency kill-switch (offline)",
                 fill: ObexTheme.surfaceMuted,
                 foreground: ObexTheme.ink,
                 action: onOpenBreakGlass

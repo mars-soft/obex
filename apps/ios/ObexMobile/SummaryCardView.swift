@@ -15,34 +15,48 @@ struct SummaryCardView: View {
         let safe = scoped.filter { !$0.needsAction }.count
         let need = total - safe
         let autoNeeded = scoped.filter { $0.needsAction && $0.canAutoRotate }
+        let codeNeeded = scoped.filter { $0.needsAction && $0.kind == .code }.count
+        let manualNeeded = max(need - autoNeeded.count - codeNeeded, 0)
         let pct = total > 0 ? CGFloat(safe) / CGFloat(total) : 1.0
 
         let (singular, plural, verb): (String, String, String) = {
             switch activeKind {
-            case .key: return ("key", "keys", "to migrate")
-            case .code: return ("code pattern", "code patterns", "to refactor")
-            case .setting: return ("setting", "settings", "to harden")
+            case .key: return ("key", "keys", "to update")
+            case .code: return ("code reference", "code references", "to update")
+            case .setting: return ("setting", "settings", "to update")
             case nil: return ("item", "items", "to update")
             }
         }()
 
-        let bgLabel: String = {
-            if armedPlaybookCount > 0 { return "Break glass (\(armedPlaybookCount) armed)" }
-            if playbookCount > 0 { return "Break glass (\(playbookCount))" }
-            return "Break glass"
+        let breakdownText: String = {
+            var parts = ["\(autoNeeded.count) one-tap"]
+            if codeNeeded > 0 { parts.append("\(codeNeeded) code") }
+            if manualNeeded > 0 { parts.append("\(manualNeeded) manual") }
+            return parts.joined(separator: "  ·  ")
         }()
+
+        let ksLabel = armedPlaybookCount > 0 ? "Kill-switch (\(armedPlaybookCount))" : "Kill-switch"
+
+        let showBreakdown = need > 0 && (activeKind == nil || activeKind == .key)
 
         VStack(spacing: 0) {
             Text(need > 0 ? "\(need)" : "✓")
                 .font(.system(size: 48, weight: .light))
                 .foregroundStyle(need > 0 ? ObexTheme.ink : ObexTheme.live)
-                .padding(.top, 4)
+                .padding(.top, 2)
 
             Text(need == 0 ? "all \(plural) safe" : "\(need == 1 ? singular : plural) \(verb)")
                 .font(.system(size: 14))
                 .foregroundStyle(ObexTheme.inkDim)
                 .padding(.top, 1)
-                .padding(.bottom, 10)
+                .padding(.bottom, showBreakdown ? 4 : 10)
+
+            if showBreakdown {
+                Text(breakdownText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(ObexTheme.inkMute)
+                    .padding(.bottom, 8)
+            }
 
             HStack {
                 Text("\(safe) of \(total) safe")
@@ -64,32 +78,33 @@ struct SummaryCardView: View {
             .padding(.bottom, 12)
 
             HStack(spacing: 8) {
-                ObexCTAButton(
-                    title: bgLabel,
-                    fill: armedPlaybookCount > 0 ? ObexTheme.ember : ObexTheme.surfaceMuted,
-                    foreground: ObexTheme.ink,
-                    minHeight: 48,
-                    action: onOpenBreakGlass
-                )
-
                 if !autoNeeded.isEmpty {
+                    let n = autoNeeded.count
                     ObexCTAButton(
-                        title: "Auto (\(autoNeeded.count))",
-                        fill: ObexTheme.surfaceMuted,
-                        foreground: ObexTheme.ink,
+                        title: n == 1 ? "Rotate 1 key" : "Rotate \(n) keys",
+                        fill: ObexTheme.ink,
+                        foreground: ObexTheme.inkDark,
                         minHeight: 48
                     ) {
                         onRotateAuto(autoNeeded.map { $0.id })
                     }
-                } else {
+                } else if need > 0 {
                     ObexCTAButton(
-                        title: "Agent brief",
+                        title: "Copy fix list",
                         fill: ObexTheme.surfaceMuted,
                         foreground: ObexTheme.ink,
                         minHeight: 48,
                         action: onCopyAgentBrief
                     )
                 }
+
+                ObexCTAButton(
+                    title: ksLabel,
+                    fill: armedPlaybookCount > 0 ? ObexTheme.ember : ObexTheme.surfaceMuted,
+                    foreground: ObexTheme.ink,
+                    minHeight: 48,
+                    action: onOpenBreakGlass
+                )
             }
             .padding(.bottom, 10)
         }

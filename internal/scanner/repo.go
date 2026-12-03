@@ -158,6 +158,7 @@ func ScanRepo(root string) ([]inventory.Asset, error) {
 			strings.Contains(lower, ".test.") || strings.Contains(lower, "_test.") ||
 			strings.HasPrefix(lower, "test_") || strings.HasSuffix(lower, ".spec.ts") ||
 			strings.HasSuffix(lower, ".spec.js") || strings.Contains(lower, "standin") ||
+			strings.Contains(lower, "demo-data") || strings.Contains(lower, "demo_data") ||
 			strings.HasSuffix(lower, "mock.ts") || strings.HasSuffix(lower, "fixture.ts") ||
 			name == "ci-local.sh" {
 			return nil

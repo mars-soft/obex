@@ -190,8 +190,8 @@ object InventoryRow {
     private fun buildStatusChip(activity: Activity, item: InventoryItem): TextView {
         val d = { v: Int -> ObexTheme.dp(activity, v) }
         val (text, fg, bg) = when {
-            !item.needsAction -> Triple("OK", ObexTheme.live, ObexTheme.surfaceMuted)
-            item.canAutoRotate -> Triple("Auto", ObexTheme.ember, ObexTheme.surfaceMuted)
+            !item.needsAction -> Triple("Safe", ObexTheme.live, ObexTheme.surfaceMuted)
+            item.canAutoRotate -> Triple("One-tap", ObexTheme.cool, ObexTheme.surfaceMuted)
             item.rotation == RotationMode.GUIDED -> Triple("Guided", ObexTheme.warn, ObexTheme.surfaceMuted)
             else -> Triple("Manual", ObexTheme.inkDim, ObexTheme.surfaceMuted)
         }

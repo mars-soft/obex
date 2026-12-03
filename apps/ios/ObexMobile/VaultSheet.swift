@@ -29,7 +29,7 @@ struct VaultSheet: View {
                     onSaved: {
                         creds = VaultStore.shared.listCredentials()
                         statusOK = true
-                        statusText = "Saved \(prov.name) token in Keychain"
+                        statusText = "Saved \(prov.name) token on phone"
                         onChanged()
                         route = .list
                     }
@@ -44,7 +44,7 @@ struct VaultSheet: View {
     private var vaultListView: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Phone Token Vault")
+                Text("Saved cloud tokens")
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(ObexTheme.ink)
                 Spacer()
@@ -54,7 +54,7 @@ struct VaultSheet: View {
                     .buttonStyle(.plain)
             }
 
-            Text("\(VaultStore.shared.protectionLabel())  ·  Host-bound HTTPS")
+            Text("Encrypted on phone (\(VaultStore.shared.protectionLabel()))")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(ObexTheme.live)
                 .padding(.top, 3)
@@ -75,7 +75,7 @@ struct VaultSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if creds.isEmpty {
-                        Text("No break-glass tokens stored on this phone yet.\nAdd dedicated scoped tokens here so you can contain incidents directly over cellular.")
+                        Text("No cloud tokens saved yet.\nAdd a scoped API token here so your emergency kill-switch can run directly from this phone.")
                             .font(.system(size: 13))
                             .foregroundStyle(ObexTheme.inkDim)
                             .padding(.vertical, 10)
@@ -91,7 +91,7 @@ struct VaultSheet: View {
             .padding(.bottom, 12)
 
             ObexCTAButton(
-                title: "Add break-glass token",
+                title: "Add cloud token",
                 fill: ObexTheme.ink,
                 foreground: ObexTheme.inkDark
             ) {
@@ -306,9 +306,9 @@ private struct AddTokenDarkView: View {
             .padding(.bottom, 12)
 
             ObexCTAButton(
-                title: "Encrypt & save in Keychain",
-                fill: ObexTheme.ember,
-                foreground: ObexTheme.ink
+                title: "Save token on phone",
+                fill: ObexTheme.ink,
+                foreground: ObexTheme.inkDark
             ) {
                 Task { await save() }
             }

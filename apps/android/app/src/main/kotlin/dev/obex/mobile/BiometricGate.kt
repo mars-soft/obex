@@ -37,7 +37,7 @@ object BiometricGate {
         )
     }
 
-    fun confirmBreakGlass(activity: Activity, playbookName: String, onApproved: () -> Unit) {
+    fun confirmLockPlaybook(activity: Activity, playbookName: String, onApproved: () -> Unit) {
         val bm = activity.getSystemService(BiometricManager::class.java)
         val allowed = BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -45,7 +45,7 @@ object BiometricGate {
             bm.canAuthenticate(allowed) == BiometricManager.BIOMETRIC_SUCCESS
         if (canAuth) {
             BiometricPrompt.Builder(activity)
-                .setTitle("Execute break glass?")
+                .setTitle("Lock kill-switch on phone?")
                 .setSubtitle(playbookName)
                 .setAllowedAuthenticators(allowed)
                 .build()
@@ -58,9 +58,38 @@ object BiometricGate {
         }
         ObexSheet.confirmAction(
             activity = activity,
-            title = "Execute break glass?",
+            title = "Lock kill-switch on phone?",
             subtitle = playbookName,
-            actionLabel = "Execute now",
+            actionLabel = "Lock on phone",
+            destructive = false,
+            onConfirm = onApproved
+        )
+    }
+
+    fun confirmBreakGlass(activity: Activity, playbookName: String, onApproved: () -> Unit) {
+        val bm = activity.getSystemService(BiometricManager::class.java)
+        val allowed = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        val canAuth = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            bm.canAuthenticate(allowed) == BiometricManager.BIOMETRIC_SUCCESS
+        if (canAuth) {
+            BiometricPrompt.Builder(activity)
+                .setTitle("Run emergency kill-switch?")
+                .setSubtitle(playbookName)
+                .setAllowedAuthenticators(allowed)
+                .build()
+                .authenticate(CancellationSignal(), activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        onApproved()
+                    }
+                })
+            return
+        }
+        ObexSheet.confirmAction(
+            activity = activity,
+            title = "Run emergency kill-switch?",
+            subtitle = playbookName,
+            actionLabel = "Run kill-switch",
             destructive = true,
             onConfirm = onApproved
         )

@@ -31,7 +31,7 @@ object VaultSheet {
             val providers = VaultStore.loadProviders(activity).associateBy { it.id }
             if (creds.isEmpty()) {
                 listBox.addView(TextView(activity).apply {
-                    text = "No break-glass tokens stored on this phone yet.\nAdd dedicated scoped tokens here so you can contain incidents directly over cellular."
+                    text = "No cloud tokens saved yet.\nAdd a scoped API token here so your emergency kill-switch can run directly from this phone."
                     setTextColor(ObexTheme.inkDim)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     setPadding(0, d(8), 0, d(14))
@@ -130,14 +130,14 @@ object VaultSheet {
         ObexSheet.createSheet(activity) { box ->
             box.setPadding(d(22), d(16), d(22), d(22))
             box.addView(TextView(activity).apply {
-                text = "Phone Token Vault"
+                text = "Saved cloud tokens"
                 setTextColor(ObexTheme.ink)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
                 typeface = ObexTheme.fontMedium
             }, ObexTheme.lpMatch())
 
             box.addView(TextView(activity).apply {
-                text = "Keystore: ${VaultStore.protectionLabel(activity)}  ·  Host-bound HTTPS"
+                text = "Encrypted on phone (${VaultStore.protectionLabel(activity)})"
                 setTextColor(ObexTheme.live)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 typeface = ObexTheme.fontMono
@@ -158,12 +158,12 @@ object VaultSheet {
                 bottomMargin = d(12)
             })
 
-            box.addView(ObexTheme.ctaButton(activity, "Add break-glass token", ObexTheme.ink, ObexTheme.inkDark) {
+            box.addView(ObexTheme.ctaButton(activity, "Add cloud token", ObexTheme.ink, ObexTheme.inkDark) {
                 showProviderPicker(activity) { prov ->
                     showAddTokenSheet(activity, prov) {
                         renderList()
                         onChanged()
-                        showToast("Saved ${prov.name} token in Keystore")
+                        showToast("Saved ${prov.name} token on phone")
                     }
                 }
             }, ObexTheme.lpMatch())
@@ -270,7 +270,7 @@ object VaultSheet {
             }
             box.addView(errView, ObexTheme.lpMatch(bottom = d(8)))
 
-            box.addView(ObexTheme.ctaButton(activity, "Encrypt & save in Keystore", ObexTheme.ember, ObexTheme.ink) {
+            box.addView(ObexTheme.ctaButton(activity, "Save token on phone", ObexTheme.ink, ObexTheme.inkDark) {
                 val ref = refInput.text.toString().trim()
                 val tok = tokenInput.text.toString().trim()
                 val sec = secretKeyInput?.text?.toString()?.trim().orEmpty()

@@ -190,4 +190,18 @@ enum InventoryParser {
         if scope.hasPrefix("repo:") { return String(scope.dropFirst(5)) }
         return "Local"
     }
+
+    static func isRsaAlg(_ alg: String) -> Bool {
+        let a = alg.lowercased()
+        return a.contains("rsa") || a == "rs256" || a == "rs384" || a == "rs512" ||
+            a == "ps256" || a == "ps384" || a == "ps512"
+    }
+
+    static func isPublicKeyAlg(_ alg: String) -> Bool {
+        let a = alg.lowercased()
+        return isRsaAlg(a) || a.contains("ecdsa") || a.contains("ecdh") ||
+            a == "es256" || a == "es384" || a == "es512" ||
+            a.contains("ed25519") || a.contains("ed448") || a == "eddsa" ||
+            a == "x25519" || a == "age-x25519" || a == "x448" || a == "dsa"
+    }
 }

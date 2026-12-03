@@ -34,7 +34,7 @@ class PairScreen(
         }
 
         titleView = TextView(activity).apply {
-            text = "Pair a node"
+            text = "Connect computer"
             setTextColor(ObexTheme.ink)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
             typeface = ObexTheme.fontMedium
@@ -81,7 +81,7 @@ class PairScreen(
         ObexTheme.styleCta(activity, pairButton, ObexTheme.ink, ObexTheme.inkDark, false)
         root.addView(pairButton, ObexTheme.lpMatch(bottom = d(10)))
 
-        root.addView(ObexTheme.ctaButton(activity, "Open Break Glass (Offline Vault)", ObexTheme.surfaceMuted, ObexTheme.ink) {
+        root.addView(ObexTheme.ctaButton(activity, "Emergency kill-switch (offline)", ObexTheme.surfaceMuted, ObexTheme.ink) {
             onOpenBreakGlass()
         }, ObexTheme.lpMatch(bottom = d(10)))
 
@@ -115,7 +115,7 @@ class PairScreen(
     }
 
     fun setRePairMode(rePairing: Boolean) {
-        titleView.text = if (rePairing) "Change node" else "Pair a node"
+        titleView.text = if (rePairing) "Switch computer" else "Connect computer"
         cancelButton.visibility = if (rePairing) View.VISIBLE else View.GONE
         if (rePairing) {
             uriInput.setText("")

@@ -108,14 +108,14 @@ struct AssetSheetView: View {
                         let forceAll = !item.needsAction
                         ObexCTAButton(
                             title: item.needsAction ? "Rotate key" : "Rotate anyway",
-                            fill: item.needsAction ? ObexTheme.ember : ObexTheme.surfaceMuted,
-                            foreground: ObexTheme.ink
+                            fill: item.needsAction ? ObexTheme.ink : ObexTheme.surfaceMuted,
+                            foreground: item.needsAction ? ObexTheme.inkDark : ObexTheme.ink
                         ) {
                             dismiss()
                             onRotate([item.id], false, forceAll)
                         }
 
-                        Button("Preview with dry run") {
+                        Button("Test first (dry run)") {
                             dismiss()
                             onRotate([item.id], true, forceAll)
                         }
