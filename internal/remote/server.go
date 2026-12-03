@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ type Server struct {
 	selectedProfile string
 	auditVerified   bool
 	lastReport      *engine.ExecutionReport
+	sandboxRepos    []string
 }
 
 func NewServer(store *inventory.Store, auth *DeviceAuth, reg *connectors.Registry, hostAddr, tlsPinHex string) *Server {
@@ -53,6 +55,33 @@ func NewServer(store *inventory.Store, auth *DeviceAuth, reg *connectors.Registr
 		srv.broadcastState()
 	})
 	return srv
+}
+
+func (s *Server) SetSandboxRepos(dirs []string) {
+	cleaned := make([]string, 0, len(dirs))
+	for _, d := range dirs {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(d); err == nil {
+			cleaned = append(cleaned, abs)
+		}
+	}
+	s.stateMu.Lock()
+	s.sandboxRepos = cleaned
+	s.stateMu.Unlock()
+}
+
+func (s *Server) getSandboxRepos() []string {
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	if len(s.sandboxRepos) == 0 {
+		return nil
+	}
+	out := make([]string, len(s.sandboxRepos))
+	copy(out, s.sandboxRepos)
+	return out
 }
 
 func (s *Server) LocalHandler() http.Handler {
