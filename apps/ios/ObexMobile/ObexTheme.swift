@@ -11,8 +11,13 @@ enum ObexTheme {
     static let inkFaint = Color(red: 84 / 255, green: 89 / 255, blue: 110 / 255)
     static let hairline = Color(red: 244 / 255, green: 239 / 255, blue: 233 / 255).opacity(0.10)
     static let ember = Color(red: 230 / 255, green: 58 / 255, blue: 46 / 255)
+    static let emberTint = Color(red: 230 / 255, green: 58 / 255, blue: 46 / 255).opacity(0.14)
     static let live = Color(red: 52 / 255, green: 211 / 255, blue: 153 / 255)
+    static let cool = Color(red: 96 / 255, green: 165 / 255, blue: 250 / 255)
+    static let coolTint = Color(red: 96 / 255, green: 165 / 255, blue: 250 / 255).opacity(0.12)
     static let warn = Color(red: 224 / 255, green: 173 / 255, blue: 72 / 255)
+    static let warnTint = Color(red: 224 / 255, green: 173 / 255, blue: 72 / 255).opacity(0.12)
+    static let inkTint = Color(red: 244 / 255, green: 239 / 255, blue: 233 / 255).opacity(0.08)
 
     static func formatAlg(_ raw: String) -> String {
         switch raw.lowercased() {
@@ -41,20 +46,29 @@ enum ObexTheme {
 
     static func profileDisplayName(_ id: String) -> String {
         switch id {
-        case "pq-hybrid-2026": return "Standard"
-        case "rsa-evict-2026": return "RSA compromised"
-        case "pqc-evict-2026": return "RSA + ECC compromised"
-        case "symmetric-lockdown": return "All public-key compromised"
+        case "pq-hybrid-2026": return "Normal"
+        case "rsa-evict-2026": return "Replace RSA"
+        case "pqc-evict-2026": return "Quantum-ready"
+        case "symmetric-lockdown": return "Emergency lockdown"
         default: return id
+        }
+    }
+
+    static func profileAccentColor(_ id: String) -> Color {
+        switch id {
+        case "rsa-evict-2026": return cool
+        case "pqc-evict-2026": return warn
+        case "symmetric-lockdown": return ember
+        default: return ink
         }
     }
 
     static func profileRuleHint(_ id: String) -> String {
         switch id {
-        case "pq-hybrid-2026": return "Normal mode · upgrades RSA and legacy ciphers to PQ-hybrid defaults"
-        case "rsa-evict-2026": return "Emergency · replaces every RSA key right now"
-        case "pqc-evict-2026": return "Immediate RSA + ECC eviction → ML-DSA-65 + PQ TLS"
-        case "symmetric-lockdown": return "Max emergency · forces 256-bit symmetric secrets & PQ primitives"
+        case "pq-hybrid-2026": return "Everyday safety. Replaces old weak keys and keeps modern ones."
+        case "rsa-evict-2026": return "Flags all legacy RSA keys for immediate replacement."
+        case "pqc-evict-2026": return "Upgrades older keys to quantum-resistant protection."
+        case "symmetric-lockdown": return "Use only if all public-key encryption is broken. Locks down to private shared secrets."
         default: return ""
         }
     }

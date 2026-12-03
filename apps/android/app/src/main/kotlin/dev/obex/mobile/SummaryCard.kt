@@ -28,11 +28,13 @@ object SummaryCard {
         val safe = scoped.count { !it.needsAction }
         val need = total - safe
         val autoNeeded = scoped.filter { it.needsAction && it.canAutoRotate }
+        val codeNeeded = scoped.count { it.needsAction && it.kind == AssetKind.CODE }
+        val manualNeeded = (need - autoNeeded.size - codeNeeded).coerceAtLeast(0)
 
         val (singular, plural, verb) = when (activeKind) {
-            AssetKind.KEY -> Triple("key", "keys", "to migrate")
-            AssetKind.CODE -> Triple("code pattern", "code patterns", "to refactor")
-            AssetKind.SETTING -> Triple("setting", "settings", "to harden")
+            AssetKind.KEY -> Triple("key", "keys", "to update")
+            AssetKind.CODE -> Triple("code reference", "code references", "to update")
+            AssetKind.SETTING -> Triple("setting", "settings", "to update")
             null -> Triple("item", "items", "to update")
         }
 
@@ -43,14 +45,27 @@ object SummaryCard {
             typeface = ObexTheme.fontLight
             gravity = Gravity.CENTER
             includeFontPadding = false
-        }, ObexTheme.lpMatch(top = d(4)))
+        }, ObexTheme.lpMatch(top = d(2)))
 
         hero.addView(TextView(activity).apply {
             text = if (need == 0) "all $plural safe" else "${if (need == 1) singular else plural} $verb"
             setTextColor(ObexTheme.inkDim)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.CENTER
-        }, ObexTheme.lpMatch(top = d(1), bottom = d(10)))
+        }, ObexTheme.lpMatch(top = d(1), bottom = d(4)))
+
+        if (need > 0 && activeKind == null) {
+            val parts = mutableListOf<String>()
+            parts.add("${autoNeeded.size} one-tap")
+            if (codeNeeded > 0) parts.add("$codeNeeded code")
+            if (manualNeeded > 0) parts.add("$manualNeeded manual")
+            hero.addView(TextView(activity).apply {
+                text = parts.joinToString("  ·  ")
+                setTextColor(ObexTheme.inkMute)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.CENTER
+            }, ObexTheme.lpMatch(bottom = d(8)))
+        }
 
         hero.addView(TextView(activity).apply {
             text = "$safe of $total safe"
@@ -73,33 +88,35 @@ object SummaryCard {
         val playbooks = VaultStore.loadCachedPlaybooks(activity)
         val credIds = VaultStore.listCredentials(activity).map { it.id }.toSet()
         val armedCount = playbooks.count { BreakGlassExecutor.isPlaybookReady(activity, it, credIds) }
-        val bgLabel = when {
-            armedCount > 0 -> "Break glass ($armedCount armed)"
-            playbooks.isNotEmpty() -> "Break glass (${playbooks.size})"
-            else -> "Break glass"
+        val ksLabel = when {
+            armedCount > 0 -> "Kill-switch ($armedCount)"
+            playbooks.isNotEmpty() -> "Kill-switch"
+            else -> "Kill-switch"
         }
-        val bgFill = if (armedCount > 0) ObexTheme.ember else ObexTheme.surfaceMuted
+        val ksFill = if (armedCount > 0) ObexTheme.ember else ObexTheme.surfaceMuted
 
         val ctaRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        ctaRow.addView(
-            ObexTheme.ctaButton(activity, bgLabel, bgFill, ObexTheme.ink) { onOpenBreakGlass() },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f).apply { rightMargin = d(8) }
-        )
         if (autoNeeded.isNotEmpty()) {
+            val n = autoNeeded.size
+            val rotLabel = if (n == 1) "Rotate 1 key" else "Rotate $n keys"
             ctaRow.addView(
-                ObexTheme.ctaButton(activity, "Auto (${autoNeeded.size})", ObexTheme.surfaceMuted, ObexTheme.ink) {
+                ObexTheme.ctaButton(activity, rotLabel, ObexTheme.ink, ObexTheme.inkDark) {
                     onRotateAuto(autoNeeded.map { it.id })
                 },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.25f).apply { rightMargin = d(8) }
             )
         } else {
             ctaRow.addView(
-                ObexTheme.ctaButton(activity, "Agent brief", ObexTheme.surfaceMuted, ObexTheme.ink) {
+                ObexTheme.ctaButton(activity, "Copy fix list", ObexTheme.surfaceMuted, ObexTheme.ink) {
                     onCopyAgentBrief()
                 },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f).apply { rightMargin = d(8) }
             )
         }
+        ctaRow.addView(
+            ObexTheme.ctaButton(activity, ksLabel, ksFill, ObexTheme.ink) { onOpenBreakGlass() },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
         hero.addView(ctaRow, ObexTheme.lpMatch(bottom = d(10)))
     }
 }

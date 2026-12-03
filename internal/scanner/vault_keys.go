@@ -68,6 +68,7 @@ func probeDopplerCryptoKeys(ctx context.Context, now time.Time) []inventory.Asse
 			}
 			items := ParseDopplerCryptoKeyNames(projName, targetCfg, keys, now)
 			if len(items) > 0 {
+				upgradeDopplerPQAgeAssets(dctx, projName, targetCfg, names, items)
 				mu.Lock()
 				out = append(out, items...)
 				mu.Unlock()
@@ -76,6 +77,49 @@ func probeDopplerCryptoKeys(ctx context.Context, now time.Time) []inventory.Asse
 	}
 	wg.Wait()
 	return out
+}
+
+func upgradeDopplerPQAgeAssets(ctx context.Context, project, config string, secretNames map[string]any, items []inventory.Asset) {
+	upperToOrig := make(map[string]string, len(secretNames))
+	for k := range secretNames {
+		upperToOrig[strings.ToUpper(strings.TrimSpace(k))] = k
+	}
+	upgradePQAgeAssets(items, func(a inventory.Asset) bool {
+		envName := strings.ToUpper(strings.TrimSpace(a.Metadata["env"]))
+		cand := strings.Replace(envName, "_PRIVATE_KEY", "_RECIPIENT", 1)
+		orig, ok := upperToOrig[cand]
+		if !ok || orig == "" {
+			return false
+		}
+		raw, err := runProbeCmd(ctx, 2*time.Second, nil, "doppler", "secrets", "get", orig, "--project", project, "--config", config, "--plain")
+		return err == nil && isPQAgeRecipient(string(raw))
+	})
+}
+
+func isPQAgeRecipient(raw string) bool {
+	for _, line := range strings.Split(raw, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "age1pq1") {
+			return true
+		}
+	}
+	return false
+}
+
+func upgradePQAgeAssets(items []inventory.Asset, isPQ func(inventory.Asset) bool) {
+	for i := range items {
+		if items[i].CurrentAlg != "age-x25519" {
+			continue
+		}
+		if !isPQ(items[i]) {
+			continue
+		}
+		items[i].CurrentAlg = "age-x25519-pq"
+		if items[i].Metadata != nil {
+			delete(items[i].Metadata, "recommendedTemplate")
+			items[i].Metadata["purpose"] = strings.Replace(items[i].Metadata["purpose"], "Age X25519 backup key", "Post-quantum hybrid age backup key", 1)
+			items[i].Metadata["impact"] = "Post-quantum hybrid age keypair active."
+		}
+	}
 }
 
 func pickProdConfig(configs []struct {
@@ -243,15 +287,33 @@ func probeOnePasswordCryptoKeys(ctx context.Context, now time.Time) []inventory.
 	if err != nil {
 		return nil
 	}
-	return ParseOnePasswordCryptoItems(raw, now)
+	items := ParseOnePasswordCryptoItems(raw, now)
+	upgradePQAgeAssets(items, func(a inventory.Asset) bool {
+		itemID := a.Metadata["opItemId"]
+		vaultID := a.Metadata["opVaultId"]
+		if itemID == "" || vaultID == "" {
+			return false
+		}
+		out, err := runProbeCmd(ctx, 3*time.Second, []string{"OP_BIOMETRIC_UNLOCK_ENABLED=false"}, "op", "item", "get", itemID, "--vault", vaultID, "--fields", "label=recipient", "--format=json")
+		if err != nil {
+			return false
+		}
+		var field struct {
+			Value string `json:"value"`
+		}
+		return json.Unmarshal(out, &field) == nil && isPQAgeRecipient(field.Value)
+	})
+	return items
 }
 
 func ParseOnePasswordCryptoItems(raw []byte, now time.Time) []inventory.Asset {
 	var items []struct {
-		ID       string `json:"id"`
-		Title    string `json:"title"`
-		Category string `json:"category"`
+		ID       string   `json:"id"`
+		Title    string   `json:"title"`
+		Category string   `json:"category"`
+		Tags     []string `json:"tags"`
 		Vault    struct {
+			ID   string `json:"id"`
 			Name string `json:"name"`
 		} `json:"vault"`
 	}
@@ -268,6 +330,11 @@ func ParseOnePasswordCryptoItems(raw []byte, now time.Time) []inventory.Asset {
 		if !ok {
 			continue
 		}
+		if spec.alg == "age-x25519" && hasPQTag(it.Tags) {
+			spec.alg = "age-x25519-pq"
+			spec.purpose = "Post-quantum hybrid age backup key"
+			spec.impact = "Post-quantum hybrid age keypair active."
+		}
 		vault := it.Vault.Name
 		if vault == "" {
 			vault = "1Password"
@@ -277,8 +344,9 @@ func ParseOnePasswordCryptoItems(raw []byte, now time.Time) []inventory.Asset {
 			tags = append(tags, "issuer:"+strings.ToLower(spec.issuer))
 		}
 		meta := map[string]string{
-			"opItemId": it.ID,
-			"opVault":  vault,
+			"opItemId":  it.ID,
+			"opVaultId": it.Vault.ID,
+			"opVault":   vault,
 			"source":   "op-cli",
 			"evidence": "present",
 			"kind":     "key",
@@ -309,6 +377,16 @@ func ParseOnePasswordCryptoItems(raw []byte, now time.Time) []inventory.Asset {
 		})
 	}
 	return out
+}
+
+func hasPQTag(tags []string) bool {
+	for _, t := range tags {
+		l := strings.ToLower(strings.TrimSpace(t))
+		if l == "pqc" || l == "age-pq" || l == "age-x25519-pq" || l == "mlkem" {
+			return true
+		}
+	}
+	return false
 }
 
 func classifyOnePasswordTitle(title, cat string) (cryptoKeySpec, bool) {

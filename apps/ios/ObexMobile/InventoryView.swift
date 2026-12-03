@@ -9,6 +9,7 @@ struct InventoryView: View {
     let armedPlaybookCount: Int
     let onSwap: ([String], Bool, Bool) -> Void
     let onCancelJob: () -> Void
+    let onOpenProtectionLevel: () -> Void
     let onOpenBreakGlass: () -> Void
     let onCopyAgentBrief: () -> Void
     let onSelectItem: (InventoryItem) -> Void
@@ -55,18 +56,35 @@ struct InventoryView: View {
     }
 
     private var stickyHeader: some View {
-        VStack(spacing: 0) {
-            if profileId != "pq-hybrid-2026" {
-                Text("Incident mode: \(ObexTheme.profileDisplayName(profileId))")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(ObexTheme.ember)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 12)
-                    .background(ObexTheme.surfaceMuted)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .padding(.bottom, 6)
+        let isEmergency = profileId == "symmetric-lockdown"
+        let accent = ObexTheme.profileAccentColor(profileId)
+        let dotColor = profileId == "pq-hybrid-2026" ? ObexTheme.live : accent
+        let borderColor = profileId == "pq-hybrid-2026" ? ObexTheme.hairline : accent
+        return VStack(spacing: 0) {
+            Button(action: onOpenProtectionLevel) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 8, height: 8)
+                    Text("Protection:")
+                        .font(.system(size: 13))
+                        .foregroundStyle(ObexTheme.inkMute)
+                    Text(ObexTheme.profileDisplayName(profileId))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isEmergency ? ObexTheme.ember : ObexTheme.ink)
+                    Spacer()
+                    Text("Change ▾")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isEmergency ? ObexTheme.ember : ObexTheme.inkDim)
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(isEmergency ? ObexTheme.emberTint : ObexTheme.surfaceMuted)
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(borderColor, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
             }
+            .buttonStyle(.plain)
+            .padding(.bottom, 8)
 
             if showHero {
                 SummaryCardView(
@@ -344,8 +362,8 @@ struct InventoryView: View {
 
     private func statusChip(_ item: InventoryItem) -> some View {
         let (label, fg): (String, Color) = {
-            if !item.needsAction { return ("OK", ObexTheme.live) }
-            if item.canAutoRotate { return ("Auto", ObexTheme.ember) }
+            if !item.needsAction { return ("Safe", ObexTheme.live) }
+            if item.canAutoRotate { return ("One-tap", ObexTheme.cool) }
             if item.rotation == .guided { return ("Guided", ObexTheme.warn) }
             return ("Manual", ObexTheme.inkDim)
         }()
@@ -394,7 +412,7 @@ struct InventoryView: View {
                     ObexCTAButton(title: "Dry run", fill: ObexTheme.surfaceMuted, foreground: ObexTheme.ink, minHeight: 46) {
                         runSelected(dryRun: true)
                     }
-                    ObexCTAButton(title: "Rotate \(n)", fill: ObexTheme.ember, foreground: ObexTheme.ink, minHeight: 46) {
+                    ObexCTAButton(title: "Rotate \(n)", fill: ObexTheme.ink, foreground: ObexTheme.inkDark, minHeight: 46) {
                         runSelected(dryRun: false)
                     }
                 }

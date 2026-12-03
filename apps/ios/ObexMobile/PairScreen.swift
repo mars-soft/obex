@@ -61,7 +61,7 @@ struct PairScreenView: View {
             .padding(.bottom, 10)
 
             ObexCTAButton(
-                title: "Open Break Glass (Offline Vault)",
+                title: "Emergency kill-switch (offline)",
                 fill: ObexTheme.surfaceMuted,
                 foreground: ObexTheme.ink,
                 action: onOpenBreakGlass

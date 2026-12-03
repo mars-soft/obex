@@ -24,20 +24,15 @@ object BreakGlassSheet {
     ) {
         val d = { v: Int -> ObexTheme.dp(activity, v) }
         lateinit var listBox: LinearLayout
-        lateinit var vaultBtn: TextView
+        lateinit var vaultBtn: android.widget.Button
 
         fun renderPlaybooks() {
             val creds = VaultStore.listCredentials(activity).map { it.id }.toSet()
-            vaultBtn.text = "Vault (${creds.size})"
+            vaultBtn.text = "Saved cloud tokens (${creds.size})"
             listBox.removeAllViews()
             val playbooks = VaultStore.loadCachedPlaybooks(activity)
             if (playbooks.isEmpty()) {
-                listBox.addView(TextView(activity).apply {
-                    text = "No break-glass playbooks synced yet.\n\nUse the Obex MCP / Skill (`obex mcp` or `obex playbook scaffold`) to author playbooks for your stack, then approve their SHA-256 hash on this phone."
-                    setTextColor(ObexTheme.inkDim)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    setPadding(0, d(10), 0, d(14))
-                })
+                listBox.addView(buildEmptySetupCard(activity))
                 return
             }
             playbooks.forEachIndexed { idx, pbWrap ->
@@ -52,60 +47,105 @@ object BreakGlassSheet {
 
         ObexSheet.createSheet(activity) { box ->
             box.setPadding(d(22), d(16), d(22), d(22))
-            val header = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            header.addView(TextView(activity).apply {
-                text = "Break Glass"
+            box.addView(TextView(activity).apply {
+                text = "Emergency kill-switch"
                 setTextColor(ObexTheme.ink)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
                 typeface = ObexTheme.fontMedium
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }, ObexTheme.lpMatch(bottom = d(4)))
 
-            vaultBtn = TextView(activity).apply {
+            box.addView(TextView(activity).apply {
+                text = "Revoke cloud accounts & servers straight from this phone — even if your computer is stolen or offline."
+                setTextColor(ObexTheme.inkDim)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            }, ObexTheme.lpMatch(bottom = d(4)))
+
+            box.addView(TextView(activity).apply {
+                text = "Separate from Protection level, which checks and upgrades keys on your computer."
+                setTextColor(ObexTheme.inkMute)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            }, ObexTheme.lpMatch(bottom = d(12)))
+
+            val scroll = ScrollView(activity).apply { isVerticalScrollBarEnabled = false }
+            listBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            scroll.addView(listBox)
+            box.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = d(14)
+            })
+
+            box.addView(ObexTheme.ctaButton(activity, "Sync from computer", ObexTheme.ink, ObexTheme.inkDark) {
+                onSyncFromNode { ok ->
+                    renderPlaybooks()
+                    val count = VaultStore.loadCachedPlaybooks(activity).size
+                    showToast(when {
+                        ok && count > 0 -> "Synced $count kill-${if (count == 1) "switch" else "switches"}"
+                        ok -> "Connected — no kill-switches created on computer yet"
+                        else -> "Offline — showing saved kill-switches"
+                    })
+                }
+            }, ObexTheme.lpMatch(bottom = d(8)))
+
+            vaultBtn = ObexTheme.ctaButton(activity, "Saved cloud tokens (0)", ObexTheme.surfaceMuted, ObexTheme.ink) {
+                VaultSheet.show(activity, io, showToast) { renderPlaybooks() }
+            }
+            box.addView(vaultBtn, ObexTheme.lpMatch())
+
+            renderPlaybooks()
+            if (VaultStore.loadCachedPlaybooks(activity).isEmpty()) {
+                onSyncFromNode { ok -> if (ok) renderPlaybooks() }
+            }
+        }.show()
+    }
+
+    private fun buildEmptySetupCard(activity: Activity): LinearLayout {
+        val d = { v: Int -> ObexTheme.dp(activity, v) }
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(d(16), d(14), d(16), d(14))
+            background = ObexTheme.borderedBg(activity, ObexTheme.surfaceMuted, ObexTheme.hairline, radiusDp = 12, strokeDp = 1)
+        }
+        card.addView(TextView(activity).apply {
+            text = "How to set up (3 quick steps)"
+            setTextColor(ObexTheme.ink)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = ObexTheme.fontMedium
+        }, ObexTheme.lpMatch(bottom = d(10)))
+
+        val steps = listOf(
+            "1" to ("Create a kill-switch on your computer" to "Run obex playbook scaffold in your terminal to choose which cloud accounts to lock."),
+            "2" to ("Sync it to this phone" to "Tap Sync from computer below to copy it here."),
+            "3" to ("Lock it with biometrics" to "Approve once on this phone so it works even offline.")
+        )
+        steps.forEachIndexed { idx, (num, copy) ->
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.TOP
+            }
+            row.addView(TextView(activity).apply {
+                text = num
                 setTextColor(ObexTheme.ink)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = ObexTheme.fontMono
-                setPadding(d(10), d(6), d(10), d(6))
-                background = ObexTheme.roundedBg(activity, ObexTheme.surfaceMuted, 10)
-                setOnClickListener {
-                    VaultSheet.show(activity, io, showToast) { renderPlaybooks() }
-                }
-            }
-            header.addView(vaultBtn)
-            box.addView(header, ObexTheme.lpMatch(bottom = d(4)))
-
-            box.addView(TextView(activity).apply {
-                text = "Phone-pinned SHA-256 approvals · runs directly over HTTPS even when your laptop is offline."
-                setTextColor(ObexTheme.inkDim)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            }, ObexTheme.lpMatch(bottom = d(10)))
-
-            val scroll = ScrollView(activity)
-            listBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            scroll.addView(listBox)
-            box.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, d(400)).apply {
-                bottomMargin = d(10)
-            })
-
-            box.addView(TextView(activity).apply {
-                text = "Sync playbooks from node"
-                setTextColor(ObexTheme.inkDim)
+                gravity = Gravity.CENTER
+                background = ObexTheme.roundedBg(activity, ObexTheme.sheetBg, 10)
+            }, LinearLayout.LayoutParams(d(22), d(22)).apply { rightMargin = d(10); topMargin = d(1) })
+            val col = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(TextView(activity).apply {
+                text = copy.first
+                setTextColor(ObexTheme.ink)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 typeface = ObexTheme.fontMedium
-                gravity = Gravity.CENTER
-                minimumHeight = d(40)
-                setOnClickListener {
-                    onSyncFromNode { ok ->
-                        renderPlaybooks()
-                        showToast(if (ok) "Playbooks synced" else "Offline — showing cached playbooks")
-                    }
-                }
-            }, ObexTheme.lpMatch())
-
-            renderPlaybooks()
-        }.show()
+            })
+            col.addView(TextView(activity).apply {
+                text = copy.second
+                setTextColor(ObexTheme.inkDim)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(0, d(2), 0, 0)
+            })
+            row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(row, ObexTheme.lpMatch(bottom = if (idx < steps.lastIndex) d(10) else 0))
+        }
+        return card
     }
 
     private fun buildPlaybookRow(
@@ -120,10 +160,10 @@ object BreakGlassSheet {
         val armedOnPhone = BreakGlassExecutor.isPlaybookArmed(activity, pbWrap)
         val missingCreds = BreakGlassExecutor.requiredCredRefs(pbWrap).filter { it !in credIds }
         val (badge, badgeColor) = when {
-            tier == "portal-checklist" -> "PORTAL" to ObexTheme.inkDim
-            !armedOnPhone -> "UNPINNED" to ObexTheme.warn
+            tier == "portal-checklist" -> "CHECKLIST" to ObexTheme.inkDim
+            !armedOnPhone -> "NEEDS APPROVAL" to ObexTheme.warn
             missingCreds.isNotEmpty() -> "NEEDS TOKEN" to ObexTheme.warn
-            else -> "ARMED" to ObexTheme.live
+            else -> "READY" to ObexTheme.live
         }
 
         return LinearLayout(activity).apply {
@@ -148,6 +188,12 @@ object BreakGlassSheet {
                 typeface = ObexTheme.fontMono
                 setPadding(d(7), d(3), d(7), d(3))
                 background = ObexTheme.roundedBg(activity, ObexTheme.surfaceMuted, 8)
+            })
+            top.addView(TextView(activity).apply {
+                text = "›"
+                setTextColor(ObexTheme.inkDim)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setPadding(d(8), 0, 0, 0)
             })
             addView(top, ObexTheme.lpMatch())
 
@@ -371,23 +417,23 @@ object BreakGlassSheet {
             }
 
             if (!armedOnPhone) {
-                box.addView(ObexTheme.ctaButton(activity, "Approve & pin on phone", ObexTheme.ink, ObexTheme.inkDark) {
-                    BiometricGate.confirmBreakGlass(activity, "Pin $pbName (${actualSha.take(12)})") {
+                box.addView(ObexTheme.ctaButton(activity, "Approve & lock on phone", ObexTheme.ink, ObexTheme.inkDark) {
+                    BiometricGate.confirmBreakGlass(activity, "Lock $pbName (${actualSha.take(12)})") {
                         VaultStore.approvePlaybookLocally(activity, pbId, actualSha)
                         onApproveOnNode(pbId, actualSha) { nodeOk, nodeMsg ->
-                            showToast(if (nodeOk) "Pinned on phone & node (${actualSha.take(12)})" else "Pinned on phone · $nodeMsg")
+                            showToast(if (nodeOk) "Locked on phone & computer" else "Locked on phone · $nodeMsg")
                         }
                         (box.tag as? Dialog)?.dismiss()
                         onRefresh()
                     }
                 }, ObexTheme.lpMatch(bottom = d(8)))
             } else if (pb.optString("tier") == "phone-direct") {
-                box.addView(ObexTheme.ctaButton(activity, "Execute break glass", ObexTheme.ember, ObexTheme.ink) {
+                box.addView(ObexTheme.ctaButton(activity, "Run kill-switch now", ObexTheme.ember, ObexTheme.ink) {
                     BiometricGate.confirmBreakGlass(activity, pbName) { runAfterAuth(dryRun = false) }
                 }, ObexTheme.lpMatch(bottom = d(8)))
             }
 
-            box.addView(ObexTheme.ctaButton(activity, "Test preflight (dry run)", ObexTheme.surfaceMuted, ObexTheme.ink) {
+            box.addView(ObexTheme.ctaButton(activity, "Test safely (dry run)", ObexTheme.surfaceMuted, ObexTheme.ink) {
                 BiometricGate.authenticateForVault(activity, "Unlock vault for preflight", pbName) {
                     runAfterAuth(dryRun = true)
                 }

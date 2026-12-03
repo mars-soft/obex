@@ -3,6 +3,8 @@ package scanner
 import (
 	"testing"
 	"time"
+
+	"github.com/mars-soft/obex/internal/inventory"
 )
 
 func TestParseDopplerCryptoKeyNamesFiltersNonKeysAndSuffixes(t *testing.T) {
@@ -84,5 +86,25 @@ func TestAgeX25519RecommendsPQBackupTemplate(t *testing.T) {
 	}
 	if got := opAssets[0].Metadata["recommendedTemplate"]; got != "doppler-age-pq-backup" {
 		t.Fatalf("expected 1Password recommendedTemplate=doppler-age-pq-backup, got %q", got)
+	}
+}
+
+func TestUpgradePQAgeAssetsAndTags(t *testing.T) {
+	now := time.Now().UTC()
+	dopplerAssets := ParseDopplerCryptoKeyNames("infra", "prd", []string{"GT_BACKUP_AGE_PRIVATE_KEY", "GT_BACKUP_AGE_RECIPIENT"}, now)
+	upgradePQAgeAssets(dopplerAssets, func(_ inventory.Asset) bool {
+		return isPQAgeRecipient("age1pq1amnsznyxzdummy000000000000000")
+	})
+	if len(dopplerAssets) != 1 || dopplerAssets[0].CurrentAlg != "age-x25519-pq" {
+		t.Fatalf("expected age-x25519-pq after upgrade, got %+v", dopplerAssets)
+	}
+	if tpl := dopplerAssets[0].Metadata["recommendedTemplate"]; tpl != "" {
+		t.Fatalf("expected recommendedTemplate cleared for PQ age key, got %q", tpl)
+	}
+
+	opRaw := []byte(`[{"id":"age-pq","title":"Prod Age Key","category":"SECURE_NOTE","tags":["pqc"],"vault":{"id":"v1","name":"Ops"}}]`)
+	opAssets := ParseOnePasswordCryptoItems(opRaw, now)
+	if len(opAssets) != 1 || opAssets[0].CurrentAlg != "age-x25519-pq" {
+		t.Fatalf("expected pqc-tagged 1Password age key to classify as age-x25519-pq, got %+v", opAssets)
 	}
 }

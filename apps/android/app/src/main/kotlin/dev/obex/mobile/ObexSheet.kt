@@ -22,66 +22,68 @@ object ObexSheet {
     fun showMenu(
         activity: Activity,
         activeProfile: String,
+        connectionLabel: String,
+        armedPlaybooks: Int,
+        totalPlaybooks: Int,
+        vaultCount: Int,
         onBreakGlass: () -> Unit,
         onVault: () -> Unit,
         onCopyAgentBrief: () -> Unit,
-        onIncidentMode: () -> Unit,
+        onProtectionLevel: () -> Unit,
         onDiscover: () -> Unit,
         onStatus: () -> Unit,
         onChangeNode: () -> Unit,
         onUnpair: () -> Unit
     ) {
         var armedUnpair = false
-        lateinit var unpairRow: TextView
+        lateinit var unpairTitle: TextView
         createSheet(activity) { box ->
             val d = { v: Int -> ObexTheme.dp(activity, v) }
-            box.addView(sheetRow(activity, "Break glass playbooks", ObexTheme.ember, true) {
+            val modeName = ObexTheme.profileDisplayName(activeProfile)
+            val modeColor = if (activeProfile == "symmetric-lockdown") ObexTheme.ember else ObexTheme.inkDim
+            box.addView(menuActionRow(activity, "Protection level", modeName, ObexTheme.ink, modeColor, true) {
+                it.dismiss(); onProtectionLevel()
+            })
+            box.addView(ObexTheme.divider(activity))
+            val ksVal = when {
+                armedPlaybooks > 0 -> "$armedPlaybooks ready"
+                totalPlaybooks > 0 -> "$totalPlaybooks saved"
+                else -> "Not set up"
+            }
+            box.addView(menuActionRow(activity, "Emergency kill-switch", ksVal, ObexTheme.ink, ObexTheme.inkDim, true) {
                 it.dismiss(); onBreakGlass()
             })
             box.addView(ObexTheme.divider(activity))
-            box.addView(sheetRow(activity, "Phone token vault", ObexTheme.ink, true) {
+            box.addView(menuActionRow(activity, "Saved cloud tokens", "$vaultCount", ObexTheme.ink, ObexTheme.inkDim, true) {
                 it.dismiss(); onVault()
             })
             box.addView(ObexTheme.divider(activity))
-            box.addView(sheetRow(activity, "Copy agent brief", ObexTheme.ink, true) {
-                it.dismiss()
-                onCopyAgentBrief()
+            box.addView(menuActionRow(activity, "Copy fix list for AI", "", ObexTheme.ink, ObexTheme.inkDim, true) {
+                it.dismiss(); onCopyAgentBrief()
             })
             box.addView(ObexTheme.divider(activity))
-            val modeLabel = if (activeProfile == "pq-hybrid-2026") {
-                "Incident mode (Standard)"
-            } else {
-                "Incident mode · ${ObexTheme.profileDisplayName(activeProfile)}"
-            }
-            box.addView(sheetRow(activity, modeLabel, if (activeProfile == "pq-hybrid-2026") ObexTheme.ink else ObexTheme.ember, true) {
-                it.dismiss()
-                onIncidentMode()
+            box.addView(menuActionRow(activity, "Rescan computer & code", "", ObexTheme.ink, ObexTheme.inkDim, true) {
+                it.dismiss(); onDiscover()
             })
             box.addView(ObexTheme.divider(activity))
-            box.addView(sheetRow(activity, "Rescan keys & fleet", ObexTheme.ink, true) {
-                it.dismiss()
-                onDiscover()
+            box.addView(menuActionRow(activity, "Connection status", connectionLabel, ObexTheme.ink, ObexTheme.inkDim, true) {
+                it.dismiss(); onStatus()
             })
             box.addView(ObexTheme.divider(activity))
-            box.addView(sheetRow(activity, "Node status", ObexTheme.ink, true) {
-                it.dismiss()
-                onStatus()
+            box.addView(menuActionRow(activity, "Switch computer", "", ObexTheme.ink, ObexTheme.inkDim, true) {
+                it.dismiss(); onChangeNode()
             })
             box.addView(ObexTheme.divider(activity))
-            box.addView(sheetRow(activity, "Change / re-pair node", ObexTheme.ink, true) {
-                it.dismiss()
-                onChangeNode()
-            })
-            box.addView(ObexTheme.divider(activity))
-            unpairRow = sheetRow(activity, "Unpair node", ObexTheme.ember, true) { dlg ->
+            val unpairRow = menuActionRow(activity, "Disconnect computer", "", ObexTheme.ember, ObexTheme.ember, false) { dlg ->
                 if (!armedUnpair) {
                     armedUnpair = true
-                    unpairRow.text = "Tap again to unpair"
+                    unpairTitle.text = "Tap again to disconnect"
                 } else {
                     dlg.dismiss()
                     onUnpair()
                 }
             }
+            unpairTitle = unpairRow.getChildAt(0) as TextView
             box.addView(unpairRow)
             box.setPadding(d(24), d(16), d(24), d(24))
         }.show()
@@ -168,64 +170,6 @@ object ObexSheet {
                     setPadding(0, d(3), 0, 0)
                 })
                 box.addView(r)
-            }
-        }.show()
-    }
-
-    fun showIncidentMode(
-        activity: Activity,
-        currentProfile: String,
-        items: List<InventoryItem>,
-        onSelect: (String) -> Unit
-    ) {
-        val rsaCount = items.count { InventoryParser.isRsaAlg(it.currentAlg) }
-        val pubKeyCount = items.count { InventoryParser.isPublicKeyAlg(it.currentAlg) }
-        val modes = listOf(
-            Triple("pq-hybrid-2026", "Standard", "Default posture · upgrades RSA and legacy ciphers to PQ-hybrid TLS + modern keys"),
-            Triple("rsa-evict-2026", "RSA compromised", "Emergency · flags all $rsaCount RSA keys & code findings for immediate replacement"),
-            Triple("pqc-evict-2026", "RSA + ECC compromised", "Immediate RSA + ECC eviction → ML-DSA-65 + PQ TLS · flags all $pubKeyCount classical public-key assets"),
-            Triple("symmetric-lockdown", "All public-key crypto compromised", "Max emergency · replaces all $pubKeyCount public-key assets with 256-bit symmetric secrets & PQ primitives")
-        )
-        createSheet(activity) { box ->
-            val d = { v: Int -> ObexTheme.dp(activity, v) }
-            box.setPadding(d(24), d(18), d(24), d(24))
-            box.addView(TextView(activity).apply {
-                text = "Incident mode"
-                setTextColor(ObexTheme.ink)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                typeface = ObexTheme.fontMedium
-                setPadding(0, 0, 0, d(6))
-            })
-            box.addView(TextView(activity).apply {
-                text = "Changes which algorithms are flagged for replacement across your inventory."
-                setTextColor(ObexTheme.inkMute)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setPadding(0, 0, 0, d(12))
-            })
-            modes.forEachIndexed { idx, (id, title, desc) ->
-                if (idx > 0) box.addView(ObexTheme.divider(activity))
-                val active = id == currentProfile
-                val row = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(0, d(12), 0, d(12))
-                    setOnClickListener {
-                        (box.tag as? Dialog)?.dismiss()
-                        if (!active) onSelect(id)
-                    }
-                }
-                row.addView(TextView(activity).apply {
-                    text = if (active) "$title  ·  Active" else title
-                    setTextColor(if (active) ObexTheme.live else if (id == "pq-hybrid-2026") ObexTheme.ink else ObexTheme.ember)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                    typeface = ObexTheme.fontMedium
-                })
-                row.addView(TextView(activity).apply {
-                    text = desc
-                    setTextColor(ObexTheme.inkDim)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    setPadding(0, d(3), 0, 0)
-                })
-                box.addView(row, ObexTheme.lpMatch())
             }
         }.show()
     }
@@ -337,13 +281,13 @@ object ObexSheet {
 
             if (dryRun && fail == 0 && passedIds.isNotEmpty() && onRotateTested != null) {
                 val ctaLabel = if (passedIds.size == 1) "Rotate" else "Rotate ${passedIds.size}"
-                box.addView(ObexTheme.ctaButton(activity, ctaLabel, ObexTheme.ember, ObexTheme.ink) {
+                box.addView(ObexTheme.ctaButton(activity, ctaLabel, ObexTheme.ink, ObexTheme.inkDark) {
                     (box.tag as? Dialog)?.dismiss()
                     onRotateTested(passedIds)
                 }, ObexTheme.lpMatch(top = d(16)))
             } else if (retryableIds.isNotEmpty() && onRetryFailed != null) {
                 val retryLabel = if (retryableIds.size == 1) "Retry" else "Retry ${retryableIds.size}"
-                box.addView(ObexTheme.ctaButton(activity, retryLabel, ObexTheme.ember, ObexTheme.ink) {
+                box.addView(ObexTheme.ctaButton(activity, retryLabel, ObexTheme.ink, ObexTheme.inkDark) {
                     (box.tag as? Dialog)?.dismiss()
                     onRetryFailed(retryableIds)
                 }, ObexTheme.lpMatch(top = d(16)))
@@ -460,25 +404,49 @@ object ObexSheet {
         return dlg
     }
 
-    private fun sheetRow(
+    private fun menuActionRow(
         activity: Activity,
         label: String,
-        color: Int,
-        enabled: Boolean,
+        value: String,
+        titleColor: Int,
+        valueColor: Int,
+        showChevron: Boolean,
         onClick: (Dialog) -> Unit
-    ): TextView {
+    ): LinearLayout {
         val d = { v: Int -> ObexTheme.dp(activity, v) }
-        return TextView(activity).apply {
-            text = label
-            setTextColor(color)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = d(52)
-            isEnabled = enabled
+            minimumHeight = d(54)
+            isClickable = true
+            isFocusable = true
+            setPadding(0, d(12), 0, d(12))
             setOnClickListener {
                 val dlg = (parent as? View)?.tag as? Dialog
                 if (dlg != null) onClick(dlg)
             }
         }
+        row.addView(TextView(activity).apply {
+            text = label
+            setTextColor(titleColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = ObexTheme.fontMedium
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (value.isNotEmpty()) {
+            row.addView(TextView(activity).apply {
+                text = value
+                setTextColor(valueColor)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(d(8), 0, if (showChevron) d(8) else 0, 0)
+            })
+        }
+        if (showChevron) {
+            row.addView(TextView(activity).apply {
+                text = "›"
+                setTextColor(ObexTheme.inkDim)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            })
+        }
+        return row
     }
 }

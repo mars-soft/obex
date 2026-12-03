@@ -61,6 +61,7 @@ struct ContentView: View {
                         armedPlaybookCount: armedPlaybookCount,
                         onSwap: { ids, dryRun, forceAll in triggerSwap(ids: ids, dryRun: dryRun, forceAll: forceAll) },
                         onCancelJob: { Task { await cancelActiveJob() } },
+                        onOpenProtectionLevel: { activeSheet = .incidentMode },
                         onOpenBreakGlass: { activeSheet = .breakGlass },
                         onCopyAgentBrief: { Task { await copyAgentBrief() } },
                         onSelectItem: { activeSheet = .asset($0) }
@@ -126,10 +127,14 @@ struct ContentView: View {
             OverflowMenuSheet(
                 activeProfile: selectedProfile,
                 isPaired: node != nil,
+                connectionLabel: connState.label,
+                armedPlaybooks: armedPlaybookCount,
+                totalPlaybooks: playbookCount,
+                vaultCount: VaultStore.shared.listCredentials().count,
                 onBreakGlass: { queuedSheet = .breakGlass },
                 onVault: { queuedSheet = .vault },
                 onCopyAgentBrief: { Task { await copyAgentBrief() } },
-                onIncidentMode: { queuedSheet = .incidentMode },
+                onProtectionLevel: { queuedSheet = .incidentMode },
                 onRescan: { Task { await rescanNode() } },
                 onNodeStatus: { queuedSheet = .nodeStatus },
                 onChangeNode: {
@@ -163,10 +168,10 @@ struct ContentView: View {
                 .presentationDragIndicator(.hidden)
 
         case .incidentMode:
-            IncidentModeSheet(activeProfile: selectedProfile) { next in
+            IncidentModeSheet(activeProfile: selectedProfile, items: items) { next in
                 Task { await selectProfile(next) }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.large])
             .presentationDragIndicator(.hidden)
 
         case .nodeStatus:
@@ -329,10 +334,10 @@ struct ContentView: View {
         selectedProfile = next
         do {
             _ = try await c.signedPost(action: "profile_select", path: "/api/v1/profile/select", jsonObject: ["profile": next], deviceId: active.deviceId)
-            showToast("Mode: \(ObexTheme.profileDisplayName(next))")
+            showToast("Protection: \(ObexTheme.profileDisplayName(next))")
         } catch {
             selectedProfile = prev
-            showToast("Mode switch failed: \(error.localizedDescription)")
+            showToast("Level switch failed: \(error.localizedDescription)")
         }
     }
 
@@ -394,14 +399,14 @@ struct ContentView: View {
 
     private func copyAgentBrief() async {
         guard let active = node, let c = client else { return }
-        showToast("Building agent brief…")
+        showToast("Building fix list…")
         do {
             let (text, copied) = try await c.buildAgentBrief(deviceId: active.deviceId)
             if copied {
-                showToast("Agent brief copied to node")
+                showToast("Fix list copied to computer")
             } else {
                 UIPasteboard.general.string = text
-                showToast("Agent brief copied")
+                showToast("Fix list copied — paste into AI")
             }
         } catch {
             showToast("Failed: \(error.localizedDescription)")

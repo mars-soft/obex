@@ -173,3 +173,20 @@ func TestScanRepoSkipsObexSelfSDKAndInternals(t *testing.T) {
 		t.Fatalf("expected 0 self-scan false positives, got %+v", assets)
 	}
 }
+
+func TestScanRepoSkipsDemoDataFixtures(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "web-showcase")
+	if err := os.MkdirAll(filepath.Join(repo, "components"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "components/obex-demo-data.ts"), []byte("export const algs = ['RS256', 'ES256', 'aes-256-cbc'];\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assets, err := ScanRepo(repo)
+	if err != nil {
+		t.Fatalf("ScanRepo demo-data: %v", err)
+	}
+	if len(assets) != 0 {
+		t.Fatalf("expected 0 findings from demo-data fixture, got %+v", assets)
+	}
+}

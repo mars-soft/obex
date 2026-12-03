@@ -171,6 +171,7 @@ class MainActivity : Activity() {
             onCancelJob = { jobController.cancelActive() },
             onOpenLastReport = { lastReport?.let { openSwapReport(it) } },
             onCopyPath = { nodeActions.sendPath(it) },
+            onOpenProtectionLevel = { openProtectionLevel() },
             onOpenBreakGlass = { openBreakGlass() },
             onCopyAgentBrief = { nodeActions.copyAgentBrief() }
         )
@@ -232,16 +233,26 @@ class MainActivity : Activity() {
         }, 1800L)
     }
 
+    private fun openProtectionLevel() {
+        PolicySheet.show(this, selectedProfile, lastItems) { selectProfile(it) }
+    }
+
     private fun openOverflowSheet() {
+        val playbooks = VaultStore.loadCachedPlaybooks(this)
+        val creds = VaultStore.listCredentials(this)
+        val credIds = creds.map { it.id }.toSet()
+        val armed = playbooks.count { BreakGlassExecutor.isPlaybookReady(this, it, credIds) }
         ObexSheet.showMenu(
             activity = this,
             activeProfile = selectedProfile,
+            connectionLabel = connState.label,
+            armedPlaybooks = armed,
+            totalPlaybooks = playbooks.size,
+            vaultCount = creds.size,
             onBreakGlass = { openBreakGlass() },
             onVault = { openVault() },
             onCopyAgentBrief = { nodeActions.copyAgentBrief() },
-            onIncidentMode = {
-                ObexSheet.showIncidentMode(this, selectedProfile, lastItems) { selectProfile(it) }
-            },
+            onProtectionLevel = { openProtectionLevel() },
             onDiscover = { nodeActions.rescan() },
             onStatus = { showNodeStatus() },
             onChangeNode = { openChangeNode() },
@@ -285,29 +296,8 @@ class MainActivity : Activity() {
 
     private fun showNodeStatus() {
         val n = pairedNode ?: return
-        val lastEv = stream?.lastEventMs ?: 0L
-        val lastSync = if (lastEv > 0L) {
-            val agoSec = ((System.currentTimeMillis() - lastEv) / 1000L).coerceAtLeast(0L)
-            if (agoSec < 60) "${agoSec}s ago" else "${agoSec / 60}m ago"
-        } else {
-            "Never"
-        }
-        val rows = mutableListOf(
-            "Connection" to connState.label,
-            "Host" to n.host,
-            "SPKI pin" to "${n.spkiPinHex.take(16)}…",
-            "Device" to n.deviceId,
-            "Last sync" to lastSync,
-            "Live peers" to lastPeers.toString(),
-            "Audit chain" to if (lastAuditVerified) "Verified" else "INVALID"
-        )
-        if (connError.isNotBlank()) rows.add(1, "Error" to connError)
-        ObexSheet.showNodeStatus(
-            activity = this,
-            rows = rows,
-            onReconnect = { reconnectStream() },
-            onChangeNode = { openChangeNode() }
-        )
+        val rows = nodeActions.buildStatusRows(n, connState, connError, stream?.lastEventMs ?: 0L, lastPeers, lastAuditVerified)
+        ObexSheet.showNodeStatus(this, rows, onReconnect = { reconnectStream() }, onChangeNode = { openChangeNode() })
     }
 
     private fun reconnectStream() {
@@ -436,12 +426,12 @@ class MainActivity : Activity() {
         io.execute {
             try {
                 client.signedPost("profile_select", "/api/v1/profile/select", JSONObject().put("profile", prof), node.deviceId)
-                runOnUiThread { inventoryScreen.setWhisper("Mode: ${ObexTheme.profileDisplayName(prof)}") }
+                runOnUiThread { inventoryScreen.setWhisper("Protection: ${ObexTheme.profileDisplayName(prof)}") }
             } catch (e: Exception) {
                 runOnUiThread {
                     selectedProfile = prev
                     inventoryScreen.render(prev, lastItems)
-                    inventoryScreen.setWhisper("Mode switch failed: ${e.message ?: "unreachable"}")
+                    inventoryScreen.setWhisper("Level switch failed: ${e.message ?: "unreachable"}")
                 }
             }
         }

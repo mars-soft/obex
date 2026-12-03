@@ -23,8 +23,13 @@ object ObexTheme {
     val inkFaint = Color.parseColor("#54596E")
     val hairline = Color.parseColor("#1AF4EFE9")
     val ember = Color.parseColor("#E63A2E")
+    val emberTint = Color.parseColor("#24E63A2E")
     val live = Color.parseColor("#34D399")
+    val cool = Color.parseColor("#60A5FA")
+    val coolTint = Color.parseColor("#1A60A5FA")
     val warn = Color.parseColor("#E0AD48")
+    val warnTint = Color.parseColor("#1AE0AD48")
+    val inkTint = Color.parseColor("#14F4EFE9")
 
     val fontMedium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     val fontLight: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
@@ -53,6 +58,13 @@ object ObexTheme {
     fun roundedBg(ctx: Context, fill: Int, radiusDp: Int = 8): GradientDrawable =
         GradientDrawable().apply {
             setColor(fill)
+            cornerRadius = dp(ctx, radiusDp).toFloat()
+        }
+
+    fun borderedBg(ctx: Context, fill: Int, stroke: Int, radiusDp: Int = 12, strokeDp: Int = 1): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            setStroke(dp(ctx, strokeDp).coerceAtLeast(1), stroke)
             cornerRadius = dp(ctx, radiusDp).toFloat()
         }
 
@@ -147,18 +159,25 @@ object ObexTheme {
     }
 
     fun profileDisplayName(id: String): String = when (id) {
-        "pq-hybrid-2026" -> "Standard"
-        "rsa-evict-2026" -> "RSA compromised"
-        "pqc-evict-2026" -> "RSA + ECC compromised"
-        "symmetric-lockdown" -> "All public-key compromised"
+        "pq-hybrid-2026" -> "Normal"
+        "rsa-evict-2026" -> "Replace RSA"
+        "pqc-evict-2026" -> "Quantum-ready"
+        "symmetric-lockdown" -> "Emergency lockdown"
         else -> id
     }
 
+    fun profileAccentColor(id: String): Int = when (id) {
+        "rsa-evict-2026" -> cool
+        "pqc-evict-2026" -> warn
+        "symmetric-lockdown" -> ember
+        else -> ink
+    }
+
     fun profileRuleHint(id: String): String = when (id) {
-        "pq-hybrid-2026" -> "Normal mode · upgrades RSA and legacy ciphers to PQ-hybrid defaults"
-        "rsa-evict-2026" -> "Emergency · replaces every RSA key right now"
-        "pqc-evict-2026" -> "Immediate RSA + ECC eviction → ML-DSA-65 + PQ TLS"
-        "symmetric-lockdown" -> "Max emergency · forces 256-bit symmetric secrets & PQ primitives"
+        "pq-hybrid-2026" -> "Everyday safety. Replaces weak legacy keys and keeps modern ones."
+        "rsa-evict-2026" -> "Flags all legacy RSA keys for immediate replacement."
+        "pqc-evict-2026" -> "Upgrades older keys to quantum-resistant protection."
+        "symmetric-lockdown" -> "Last resort. Use only if all public-key encryption is broken."
         else -> ""
     }
 }

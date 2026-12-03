@@ -124,14 +124,15 @@ object AssetSheet {
             if (item.canAutoRotate) {
                 val forceAll = !item.needsAction
                 val primaryLabel = if (item.needsAction) "Rotate key" else "Rotate anyway"
-                val fill = if (item.needsAction) ObexTheme.ember else ObexTheme.surfaceMuted
-                box.addView(ObexTheme.ctaButton(activity, primaryLabel, fill, ObexTheme.ink) {
+                val fill = if (item.needsAction) ObexTheme.ink else ObexTheme.surfaceMuted
+                val fg = if (item.needsAction) ObexTheme.inkDark else ObexTheme.ink
+                box.addView(ObexTheme.ctaButton(activity, primaryLabel, fill, fg) {
                     (box.tag as? android.app.Dialog)?.dismiss()
                     onRotate(listOf(item.id), false, forceAll)
                 }, ObexTheme.lpMatch(top = d(4)))
 
                 val dry = TextView(activity).apply {
-                    text = "Preview with dry run"
+                    text = "Test first (dry run)"
                     setTextColor(ObexTheme.inkDim)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                     typeface = ObexTheme.fontMedium

@@ -26,10 +26,14 @@ struct OverflowMenuSheet: View {
     @Environment(\.dismiss) private var dismiss
     let activeProfile: String
     let isPaired: Bool
+    let connectionLabel: String
+    let armedPlaybooks: Int
+    let totalPlaybooks: Int
+    let vaultCount: Int
     let onBreakGlass: () -> Void
     let onVault: () -> Void
     let onCopyAgentBrief: () -> Void
-    let onIncidentMode: () -> Void
+    let onProtectionLevel: () -> Void
     let onRescan: () -> Void
     let onNodeStatus: () -> Void
     let onChangeNode: () -> Void
@@ -37,43 +41,53 @@ struct OverflowMenuSheet: View {
 
     @State private var armedUnpair = false
 
+    private var killSwitchValue: String {
+        if armedPlaybooks > 0 { return "\(armedPlaybooks) ready" }
+        if totalPlaybooks > 0 { return "\(totalPlaybooks) saved" }
+        return "Not set up"
+    }
+
     var body: some View {
         ObexSheetContainer {
             ScrollView {
                 VStack(spacing: 0) {
-                    menuRow("Break glass playbooks", color: ObexTheme.ember) {
+                    if isPaired {
+                        let modeColor = activeProfile == "symmetric-lockdown" ? ObexTheme.ember : ObexTheme.inkDim
+                        menuRow("Protection level", value: ObexTheme.profileDisplayName(activeProfile), valueColor: modeColor) {
+                            dismiss(); onProtectionLevel()
+                        }
+                        ObexDivider()
+                    }
+                    menuRow("Emergency kill-switch", value: killSwitchValue) {
                         dismiss(); onBreakGlass()
                     }
                     ObexDivider()
-                    menuRow("Phone token vault", color: ObexTheme.ink) {
+                    menuRow("Saved cloud tokens", value: "\(vaultCount)") {
                         dismiss(); onVault()
                     }
                     if isPaired {
                         ObexDivider()
-                        menuRow("Copy agent brief", color: ObexTheme.ink) {
+                        menuRow("Copy fix list for AI") {
                             dismiss(); onCopyAgentBrief()
                         }
                         ObexDivider()
-                        let modeLabel = activeProfile == "pq-hybrid-2026"
-                            ? "Incident mode (Standard)"
-                            : "Incident mode · \(ObexTheme.profileDisplayName(activeProfile))"
-                        menuRow(modeLabel, color: activeProfile == "pq-hybrid-2026" ? ObexTheme.ink : ObexTheme.ember) {
-                            dismiss(); onIncidentMode()
-                        }
-                        ObexDivider()
-                        menuRow("Rescan keys & fleet", color: ObexTheme.ink) {
+                        menuRow("Rescan computer & code") {
                             dismiss(); onRescan()
                         }
                         ObexDivider()
-                        menuRow("Node status", color: ObexTheme.ink) {
+                        menuRow("Connection status", value: connectionLabel) {
                             dismiss(); onNodeStatus()
                         }
                         ObexDivider()
-                        menuRow("Change / re-pair node", color: ObexTheme.ink) {
+                        menuRow("Switch computer") {
                             dismiss(); onChangeNode()
                         }
                         ObexDivider()
-                        menuRow(armedUnpair ? "Tap again to unpair" : "Unpair node", color: ObexTheme.ember) {
+                        menuRow(
+                            armedUnpair ? "Tap again to disconnect" : "Disconnect computer",
+                            titleColor: ObexTheme.ember,
+                            showChevron: false
+                        ) {
                             if !armedUnpair {
                                 armedUnpair = true
                             } else {
@@ -89,13 +103,33 @@ struct OverflowMenuSheet: View {
         }
     }
 
-    private func menuRow(_ title: String, color: Color, action: @escaping () -> Void) -> some View {
+    private func menuRow(
+        _ title: String,
+        value: String = "",
+        titleColor: Color = ObexTheme.ink,
+        valueColor: Color = ObexTheme.inkDim,
+        showChevron: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(color)
-                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                .contentShape(Rectangle())
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(titleColor)
+                Spacer()
+                if !value.isEmpty {
+                    Text(value)
+                        .font(.system(size: 13))
+                        .foregroundStyle(valueColor)
+                }
+                if showChevron {
+                    Text("›")
+                        .font(.system(size: 19))
+                        .foregroundStyle(ObexTheme.inkDim)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -104,52 +138,140 @@ struct OverflowMenuSheet: View {
 struct IncidentModeSheet: View {
     @Environment(\.dismiss) private var dismiss
     let activeProfile: String
+    let items: [InventoryItem]
     let onSelect: (String) -> Void
 
-    private let profiles = ["pq-hybrid-2026", "rsa-evict-2026", "pqc-evict-2026", "symmetric-lockdown"]
+    private struct LevelOption: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String
+        let accent: Color
+        let fillTint: Color
+        let lastResort: Bool
+    }
+
+    private var options: [LevelOption] {
+        let rsaCount = items.filter { InventoryParser.isRsaAlg($0.currentAlg) }.count
+        let pubKeyCount = items.filter { InventoryParser.isPublicKeyAlg($0.currentAlg) }.count
+        let rsaDesc = rsaCount > 0
+            ? "Flags all \(rsaCount) legacy RSA \(rsaCount == 1 ? "key" : "keys") for immediate replacement."
+            : "Flags all legacy RSA keys for immediate replacement."
+        let pqDesc = pubKeyCount > 0
+            ? "Upgrades \(pubKeyCount) older \(pubKeyCount == 1 ? "key" : "keys") to quantum-resistant protection."
+            : "Upgrades older keys to quantum-resistant protection."
+        return [
+            LevelOption(
+                id: "pq-hybrid-2026",
+                title: "Normal",
+                subtitle: "Everyday safety. Replaces old weak keys and keeps modern ones.",
+                accent: ObexTheme.ink,
+                fillTint: ObexTheme.inkTint,
+                lastResort: false
+            ),
+            LevelOption(
+                id: "rsa-evict-2026",
+                title: "Replace RSA",
+                subtitle: rsaDesc,
+                accent: ObexTheme.cool,
+                fillTint: ObexTheme.coolTint,
+                lastResort: false
+            ),
+            LevelOption(
+                id: "pqc-evict-2026",
+                title: "Quantum-ready",
+                subtitle: pqDesc,
+                accent: ObexTheme.warn,
+                fillTint: ObexTheme.warnTint,
+                lastResort: false
+            ),
+            LevelOption(
+                id: "symmetric-lockdown",
+                title: "Emergency lockdown",
+                subtitle: "Use only if all public-key encryption is broken. Locks down to private shared secrets.",
+                accent: ObexTheme.ember,
+                fillTint: ObexTheme.emberTint,
+                lastResort: true
+            ),
+        ]
+    }
 
     var body: some View {
         ObexSheetContainer {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Incident mode")
-                    .font(.system(size: 17, weight: .medium))
+                Text("Protection level")
+                    .font(.system(size: 19, weight: .medium))
                     .foregroundStyle(ObexTheme.ink)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 4)
 
-                ForEach(Array(profiles.enumerated()), id: \.element) { idx, pid in
-                    if idx > 0 { ObexDivider() }
-                    let active = pid == activeProfile
-                    Button {
-                        dismiss()
-                        onSelect(pid)
-                    } label: {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(ObexTheme.profileDisplayName(pid))
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(active ? (pid == "pq-hybrid-2026" ? ObexTheme.live : ObexTheme.ember) : ObexTheme.ink)
-                                Text(ObexTheme.profileRuleHint(pid))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(ObexTheme.inkMute)
-                            }
-                            Spacer()
-                            if active {
-                                Text("✓")
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(pid == "pq-hybrid-2026" ? ObexTheme.live : ObexTheme.ember)
-                            }
+                Text("Pick how strict Obex should be when checking your keys. Nothing rotates until you confirm.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(ObexTheme.inkDim)
+                    .padding(.bottom, 14)
+
+                ScrollView {
+                    VStack(spacing: 10) {
+                        ForEach(options) { opt in
+                            modeButton(opt)
                         }
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
                 }
-
-                Spacer(minLength: 16)
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 22)
         }
+    }
+
+    private func modeButton(_ opt: LevelOption) -> some View {
+        let active = opt.id == activeProfile
+        let strokeColor: Color = opt.lastResort ? ObexTheme.ember : (active ? opt.accent : ObexTheme.hairline)
+        let fillColor: Color = opt.lastResort ? ObexTheme.emberTint : (active ? opt.fillTint : ObexTheme.surfaceMuted)
+        let dotColor: Color = opt.id == "pq-hybrid-2026" ? ObexTheme.live : opt.accent
+        return Button {
+            dismiss()
+            if !active { onSelect(opt.id) }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 9, height: 9)
+                    Text(opt.title)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(opt.lastResort ? ObexTheme.ember : ObexTheme.ink)
+                    Spacer()
+                    if active {
+                        Text("Active ✓")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(opt.lastResort ? ObexTheme.ember : opt.accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(ObexTheme.sheetBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    } else if opt.lastResort {
+                        Text("LAST RESORT ›")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(ObexTheme.ember)
+                    } else {
+                        Text("›")
+                            .font(.system(size: 20))
+                            .foregroundStyle(ObexTheme.inkDim)
+                    }
+                }
+                Text(opt.subtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(ObexTheme.inkDim)
+                    .padding(.leading, 19)
+                    .multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(fillColor)
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(strokeColor, lineWidth: (active || opt.lastResort) ? 2 : 1))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

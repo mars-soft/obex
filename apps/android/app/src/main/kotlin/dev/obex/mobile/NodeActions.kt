@@ -38,15 +38,15 @@ class NodeActions(
     fun copyAgentBrief() {
         val node = getNode() ?: return
         val client = getClient() ?: return
-        showToast("Building agent brief…")
+        showToast("Building fix list…")
         io.execute {
             try {
                 val res = client.signedPost("prompt", "/api/v1/prompt", JSONObject(), node.deviceId)
                 val text = res.optString("text")
                 val copied = res.optBoolean("copiedToHost")
                 activity.runOnUiThread {
-                    if (copied) showToast("Agent brief copied to node")
-                    else copyLocal(text, "Agent brief copied")
+                    if (copied) showToast("Fix list copied to computer")
+                    else copyLocal(text, "Fix list copied — paste into AI")
                 }
             } catch (e: Exception) {
                 activity.runOnUiThread { showToast("Failed: ${e.message ?: "unreachable"}") }
@@ -122,6 +122,33 @@ class NodeActions(
                 activity.runOnUiThread { onDone(false, "Host approve failed: ${e.message ?: "unreachable"}") }
             }
         }
+    }
+
+    fun buildStatusRows(
+        node: PairedNode,
+        connState: ConnectionState,
+        connError: String,
+        lastEventMs: Long,
+        peers: Int,
+        auditVerified: Boolean
+    ): List<Pair<String, String>> {
+        val lastSync = if (lastEventMs > 0L) {
+            val agoSec = ((System.currentTimeMillis() - lastEventMs) / 1000L).coerceAtLeast(0L)
+            if (agoSec < 60) "${agoSec}s ago" else "${agoSec / 60}m ago"
+        } else {
+            "Never"
+        }
+        val rows = mutableListOf(
+            "Connection" to connState.label,
+            "Host" to node.host,
+            "SPKI pin" to "${node.spkiPinHex.take(16)}…",
+            "Device" to node.deviceId,
+            "Last sync" to lastSync,
+            "Live peers" to peers.toString(),
+            "Audit chain" to if (auditVerified) "Verified" else "INVALID"
+        )
+        if (connError.isNotBlank()) rows.add(1, "Error" to connError)
+        return rows
     }
 
     private fun copyLocal(text: String, msg: String) {

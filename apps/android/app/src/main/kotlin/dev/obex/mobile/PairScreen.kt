@@ -81,7 +81,7 @@ class PairScreen(
         ObexTheme.styleCta(activity, pairButton, ObexTheme.ink, ObexTheme.inkDark, false)
         root.addView(pairButton, ObexTheme.lpMatch(bottom = d(10)))
 
-        root.addView(ObexTheme.ctaButton(activity, "Open Break Glass (Offline Vault)", ObexTheme.surfaceMuted, ObexTheme.ink) {
+        root.addView(ObexTheme.ctaButton(activity, "Emergency kill-switch (offline)", ObexTheme.surfaceMuted, ObexTheme.ink) {
             onOpenBreakGlass()
         }, ObexTheme.lpMatch(bottom = d(10)))
 
