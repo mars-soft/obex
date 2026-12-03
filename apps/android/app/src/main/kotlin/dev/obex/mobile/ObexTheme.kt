@@ -154,6 +154,8 @@ object ObexTheme {
         "ml-dsa-87" -> "ML-DSA-87"
         "ml-kem-768" -> "ML-KEM-768"
         "es256+hs256" -> "ES256+HS256"
+        "age-x25519" -> "Age-X25519"
+        "age-x25519-pq" -> "Age-PQ"
         "fernet" -> "Fernet"
         else -> raw
     }
@@ -171,13 +173,5 @@ object ObexTheme {
         "pqc-evict-2026" -> warn
         "symmetric-lockdown" -> ember
         else -> ink
-    }
-
-    fun profileRuleHint(id: String): String = when (id) {
-        "pq-hybrid-2026" -> "Everyday safety. Replaces weak legacy keys and keeps modern ones."
-        "rsa-evict-2026" -> "Flags all legacy RSA keys for immediate replacement."
-        "pqc-evict-2026" -> "Upgrades older keys to quantum-resistant protection."
-        "symmetric-lockdown" -> "Last resort. Use only if all public-key encryption is broken."
-        else -> ""
     }
 }

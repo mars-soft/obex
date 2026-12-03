@@ -139,13 +139,13 @@ class NodeActions(
             "Never"
         }
         val rows = mutableListOf(
-            "Connection" to connState.label,
-            "Host" to node.host,
-            "SPKI pin" to "${node.spkiPinHex.take(16)}…",
+            "Status" to connState.label,
+            "Computer" to node.host,
+            "Security fingerprint" to "${node.spkiPinHex.take(16)}…",
             "Device" to node.deviceId,
             "Last sync" to lastSync,
-            "Live peers" to peers.toString(),
-            "Audit chain" to if (auditVerified) "Verified" else "INVALID"
+            "Connected devices" to peers.toString(),
+            "Audit log" to if (auditVerified) "Verified" else "INVALID"
         )
         if (connError.isNotBlank()) rows.add(1, "Error" to connError)
         return rows

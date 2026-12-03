@@ -47,14 +47,15 @@ object SummaryCard {
             includeFontPadding = false
         }, ObexTheme.lpMatch(top = d(2)))
 
+        val showBreakdown = need > 0 && (activeKind == null || activeKind == AssetKind.KEY)
         hero.addView(TextView(activity).apply {
             text = if (need == 0) "all $plural safe" else "${if (need == 1) singular else plural} $verb"
             setTextColor(ObexTheme.inkDim)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.CENTER
-        }, ObexTheme.lpMatch(top = d(1), bottom = d(4)))
+        }, ObexTheme.lpMatch(top = d(1), bottom = if (showBreakdown) d(4) else d(10)))
 
-        if (need > 0 && activeKind == null) {
+        if (showBreakdown) {
             val parts = mutableListOf<String>()
             parts.add("${autoNeeded.size} one-tap")
             if (codeNeeded > 0) parts.add("$codeNeeded code")
@@ -105,7 +106,7 @@ object SummaryCard {
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.25f).apply { rightMargin = d(8) }
             )
-        } else {
+        } else if (need > 0) {
             ctaRow.addView(
                 ObexTheme.ctaButton(activity, "Copy fix list", ObexTheme.surfaceMuted, ObexTheme.ink) {
                     onCopyAgentBrief()

@@ -116,7 +116,11 @@ final class ObexMobileTests: XCTestCase {
         XCTAssertEqual(ObexTheme.profileDisplayName("symmetric-lockdown"), "Emergency lockdown")
         XCTAssertTrue(InventoryParser.isRsaAlg("RS256"))
         XCTAssertTrue(InventoryParser.isPublicKeyAlg("ES256"))
+        XCTAssertTrue(InventoryParser.isPublicKeyAlg("age-x25519"))
+        XCTAssertFalse(InventoryParser.isPublicKeyAlg("age-x25519-pq"))
         XCTAssertFalse(InventoryParser.isPublicKeyAlg("HS256"))
+        XCTAssertEqual(ObexTheme.formatAlg("age-x25519"), "Age-X25519")
+        XCTAssertEqual(ObexTheme.formatAlg("age-x25519-pq"), "Age-PQ")
 
         XCTAssertTrue(SecureEnclaveSigner.isValidNonce("nonce-1234567890_ABCDEF"))
         XCTAssertFalse(SecureEnclaveSigner.isValidNonce(nil))

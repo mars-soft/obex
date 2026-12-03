@@ -245,7 +245,7 @@ class InventoryScreen(
         actionBar.addView(actionSub, ObexTheme.lpMatch(bottom = d(10)))
 
         val btns = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        secondaryActionBtn = ObexTheme.ctaButton(activity, "Dry run", ObexTheme.surfaceMuted, ObexTheme.ink) {
+        secondaryActionBtn = ObexTheme.ctaButton(activity, "Test first", ObexTheme.surfaceMuted, ObexTheme.ink) {
             if (runningJob) onCancelJob() else runSelected(dryRun = true)
         }
         primaryActionBtn = ObexTheme.ctaButton(activity, "Rotate", ObexTheme.ink, ObexTheme.inkDark) {
@@ -457,10 +457,10 @@ class InventoryScreen(
         listContainer.setPadding(0, 0, 0, ObexTheme.dp(activity, if (show) 128 else 24))
         if (show) {
             val nonAutoVisible = filteredItems().count { !it.canAutoRotate }
-            actionTitle.text = "$n auto ${if (n == 1) "key" else "keys"} selected"
+            actionTitle.text = "$n one-tap ${if (n == 1) "key" else "keys"} selected"
             actionSub.text = if (nonAutoVisible > 0) "$nonAutoVisible manual/guided items skipped" else "Ready to rotate"
             secondaryActionBtn.visibility = View.VISIBLE
-            secondaryActionBtn.text = "Dry run"
+            secondaryActionBtn.text = "Test first"
             primaryActionBtn.text = "Rotate $n"
             ObexTheme.styleCta(activity, primaryActionBtn, ObexTheme.ink, ObexTheme.inkDark, true)
         }

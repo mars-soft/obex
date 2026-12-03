@@ -99,7 +99,7 @@ object ObexSheet {
             val d = { v: Int -> ObexTheme.dp(activity, v) }
             box.setPadding(d(24), d(18), d(24), d(24))
             box.addView(TextView(activity).apply {
-                text = "Node status"
+                text = "Connection status"
                 setTextColor(ObexTheme.ink)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
                 typeface = ObexTheme.fontMedium
@@ -130,7 +130,7 @@ object ObexSheet {
                 (box.tag as? Dialog)?.dismiss()
                 onReconnect()
             }
-            val repairBtn = ObexTheme.ctaButton(activity, "Re-pair", ObexTheme.surfaceMuted, ObexTheme.ink) {
+            val repairBtn = ObexTheme.ctaButton(activity, "Switch computer", ObexTheme.surfaceMuted, ObexTheme.ink) {
                 (box.tag as? Dialog)?.dismiss()
                 onChangeNode()
             }

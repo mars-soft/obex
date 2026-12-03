@@ -397,7 +397,7 @@ struct InventoryView: View {
         return VStack(alignment: .leading, spacing: 0) {
             ObexDivider()
                 .padding(.bottom, 10)
-            Text(runningJob ? "Rotation in progress" : "\(n) auto \(n == 1 ? "key" : "keys") selected")
+            Text(runningJob ? "Rotation in progress" : "\(n) one-tap \(n == 1 ? "key" : "keys") selected")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(ObexTheme.ink)
             Text(runningJob ? "Tap cancel to stop between keys" : (nonAutoVisible > 0 ? "\(nonAutoVisible) manual/guided items skipped" : "Ready to rotate"))
@@ -409,7 +409,7 @@ struct InventoryView: View {
                 if runningJob {
                     ObexCTAButton(title: "Cancel", fill: ObexTheme.surfaceMuted, foreground: ObexTheme.ember, minHeight: 46, action: onCancelJob)
                 } else {
-                    ObexCTAButton(title: "Dry run", fill: ObexTheme.surfaceMuted, foreground: ObexTheme.ink, minHeight: 46) {
+                    ObexCTAButton(title: "Test first", fill: ObexTheme.surfaceMuted, foreground: ObexTheme.ink, minHeight: 46) {
                         runSelected(dryRun: true)
                     }
                     ObexCTAButton(title: "Rotate \(n)", fill: ObexTheme.ink, foreground: ObexTheme.inkDark, minHeight: 46) {

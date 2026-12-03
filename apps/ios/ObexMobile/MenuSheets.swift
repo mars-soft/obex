@@ -284,7 +284,7 @@ struct NodeStatusSheet: View {
     var body: some View {
         ObexSheetContainer {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Node status")
+                Text("Connection status")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(ObexTheme.ink)
                     .padding(.bottom, 12)
@@ -307,10 +307,10 @@ struct NodeStatusSheet: View {
                 }
 
                 HStack(spacing: 8) {
-                    ObexCTAButton(title: "Reconnect", fill: ObexTheme.surfaceMuted, foreground: ObexTheme.ink, minHeight: 46) {
+                    ObexCTAButton(title: "Reconnect", fill: ObexTheme.ink, foreground: ObexTheme.inkDark, minHeight: 46) {
                         dismiss(); onReconnect()
                     }
-                    ObexCTAButton(title: "Change node", fill: ObexTheme.surfaceMuted, foreground: ObexTheme.ink, minHeight: 46) {
+                    ObexCTAButton(title: "Switch computer", fill: ObexTheme.surfaceMuted, foreground: ObexTheme.ink, minHeight: 46) {
                         dismiss(); onChangeNode()
                     }
                 }

@@ -39,6 +39,8 @@ enum ObexTheme {
         case "ml-dsa-87": return "ML-DSA-87"
         case "ml-kem-768": return "ML-KEM-768"
         case "es256+hs256": return "ES256+HS256"
+        case "age-x25519": return "Age-X25519"
+        case "age-x25519-pq": return "Age-PQ"
         case "fernet": return "Fernet"
         default: return raw
         }
@@ -60,16 +62,6 @@ enum ObexTheme {
         case "pqc-evict-2026": return warn
         case "symmetric-lockdown": return ember
         default: return ink
-        }
-    }
-
-    static func profileRuleHint(_ id: String) -> String {
-        switch id {
-        case "pq-hybrid-2026": return "Everyday safety. Replaces old weak keys and keeps modern ones."
-        case "rsa-evict-2026": return "Flags all legacy RSA keys for immediate replacement."
-        case "pqc-evict-2026": return "Upgrades older keys to quantum-resistant protection."
-        case "symmetric-lockdown": return "Use only if all public-key encryption is broken. Locks down to private shared secrets."
-        default: return ""
         }
     }
 }

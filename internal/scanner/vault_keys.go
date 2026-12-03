@@ -87,6 +87,9 @@ func upgradeDopplerPQAgeAssets(ctx context.Context, project, config string, secr
 	upgradePQAgeAssets(items, func(a inventory.Asset) bool {
 		envName := strings.ToUpper(strings.TrimSpace(a.Metadata["env"]))
 		cand := strings.Replace(envName, "_PRIVATE_KEY", "_RECIPIENT", 1)
+		if cand == envName || !strings.HasSuffix(cand, "_RECIPIENT") {
+			return false
+		}
 		orig, ok := upperToOrig[cand]
 		if !ok || orig == "" {
 			return false

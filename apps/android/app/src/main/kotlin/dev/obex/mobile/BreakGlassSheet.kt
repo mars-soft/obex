@@ -199,8 +199,9 @@ object BreakGlassSheet {
 
             val stepsCount = pb.optJSONArray("steps")?.length() ?: 0
             val scenario = pb.optString("scenario").replace('-', ' ')
+            val tierLabel = if (tier == "portal-checklist") "Manual checklist" else "Runs from phone"
             addView(TextView(activity).apply {
-                text = "$scenario  ·  $stepsCount step${if (stepsCount == 1) "" else "s"}  ·  $tier"
+                text = "$scenario  ·  $stepsCount step${if (stepsCount == 1) "" else "s"}  ·  $tierLabel"
                 setTextColor(ObexTheme.inkMute)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = ObexTheme.fontMono
@@ -239,7 +240,7 @@ object BreakGlassSheet {
             }, ObexTheme.lpMatch())
 
             box.addView(TextView(activity).apply {
-                text = "${pb.optString("scenario")}  ·  sha256:${actualSha.take(12)}  ·  ${if (armedOnPhone) "PINNED ON PHONE" else "NOT PINNED ON PHONE"}"
+                text = "${pb.optString("scenario")}  ·  sha256:${actualSha.take(12)}  ·  ${if (armedOnPhone) "LOCKED ON PHONE" else "NOT LOCKED YET"}"
                 setTextColor(if (armedOnPhone) ObexTheme.live else ObexTheme.warn)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 typeface = ObexTheme.fontMono
@@ -255,7 +256,7 @@ object BreakGlassSheet {
 
             if (missing.isNotEmpty()) {
                 box.addView(TextView(activity).apply {
-                    text = "Missing vault token(s): ${missing.joinToString(", ")}  ·  Tap to add →"
+                    text = "Missing saved token(s): ${missing.joinToString(", ")}  ·  Tap to add →"
                     setTextColor(ObexTheme.warn)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     typeface = ObexTheme.fontMono
@@ -370,7 +371,7 @@ object BreakGlassSheet {
                 if (i < steps.length() - 1) stepsCol.addView(ObexTheme.divider(activity))
             }
             scroll.addView(stepsCol)
-            box.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, d(280)).apply {
+            box.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
                 bottomMargin = d(12)
             })
 
@@ -405,12 +406,12 @@ object BreakGlassSheet {
                     }
                     activity.runOnUiThread {
                         showToast(when {
-                            dryRun && ok -> "Dry run passed"
-                            dryRun && lastErrorMsg.isNotBlank() -> "Dry run failed: $lastErrorMsg"
-                            dryRun -> "Dry run found issues"
-                            ok -> "Break-glass playbook completed"
+                            dryRun && ok -> "Test passed"
+                            dryRun && lastErrorMsg.isNotBlank() -> "Test failed: $lastErrorMsg"
+                            dryRun -> "Test found issues"
+                            ok -> "Kill-switch completed"
                             lastErrorMsg.isNotBlank() -> lastErrorMsg
-                            else -> "Playbook stopped on error"
+                            else -> "Kill-switch stopped on error"
                         })
                     }
                 }
@@ -418,7 +419,7 @@ object BreakGlassSheet {
 
             if (!armedOnPhone) {
                 box.addView(ObexTheme.ctaButton(activity, "Approve & lock on phone", ObexTheme.ink, ObexTheme.inkDark) {
-                    BiometricGate.confirmBreakGlass(activity, "Lock $pbName (${actualSha.take(12)})") {
+                    BiometricGate.confirmLockPlaybook(activity, pbName) {
                         VaultStore.approvePlaybookLocally(activity, pbId, actualSha)
                         onApproveOnNode(pbId, actualSha) { nodeOk, nodeMsg ->
                             showToast(if (nodeOk) "Locked on phone & computer" else "Locked on phone · $nodeMsg")

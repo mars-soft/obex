@@ -37,6 +37,8 @@ struct SummaryCardView: View {
 
         let ksLabel = armedPlaybookCount > 0 ? "Kill-switch (\(armedPlaybookCount))" : "Kill-switch"
 
+        let showBreakdown = need > 0 && (activeKind == nil || activeKind == .key)
+
         VStack(spacing: 0) {
             Text(need > 0 ? "\(need)" : "✓")
                 .font(.system(size: 48, weight: .light))
@@ -47,9 +49,9 @@ struct SummaryCardView: View {
                 .font(.system(size: 14))
                 .foregroundStyle(ObexTheme.inkDim)
                 .padding(.top, 1)
-                .padding(.bottom, need > 0 && activeKind == nil ? 4 : 10)
+                .padding(.bottom, showBreakdown ? 4 : 10)
 
-            if need > 0 && activeKind == nil {
+            if showBreakdown {
                 Text(breakdownText)
                     .font(.system(size: 12))
                     .foregroundStyle(ObexTheme.inkMute)
@@ -86,7 +88,7 @@ struct SummaryCardView: View {
                     ) {
                         onRotateAuto(autoNeeded.map { $0.id })
                     }
-                } else {
+                } else if need > 0 {
                     ObexCTAButton(
                         title: "Copy fix list",
                         fill: ObexTheme.surfaceMuted,

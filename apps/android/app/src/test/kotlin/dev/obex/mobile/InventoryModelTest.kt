@@ -20,6 +20,8 @@ class InventoryModelTest {
         assertTrue(InventoryParser.isPublicKeyAlg("ed25519"))
         assertTrue(InventoryParser.isPublicKeyAlg("ES256"))
         assertTrue(InventoryParser.isPublicKeyAlg("X25519"))
+        assertTrue(InventoryParser.isPublicKeyAlg("age-x25519"))
+        assertFalse(InventoryParser.isPublicKeyAlg("age-x25519-pq"))
         assertFalse(InventoryParser.isPublicKeyAlg("HS256"))
         assertFalse(InventoryParser.isPublicKeyAlg("aes-256-gcm"))
     }

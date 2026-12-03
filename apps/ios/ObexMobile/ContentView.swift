@@ -238,11 +238,12 @@ struct ContentView: View {
     private func statusRows() -> [(String, String)] {
         var rows: [(String, String)] = [
             ("Status", connState.label),
-            ("Node", node?.host ?? "Not paired"),
-            ("Device ID", node?.deviceId ?? "—"),
-            ("Mode", ObexTheme.profileDisplayName(selectedProfile)),
-            ("Audit chain", auditVerified ? "Verified" : "Unverified"),
-            ("Peers", "\(peersCount)"),
+            ("Computer", node?.host ?? "Not connected"),
+            ("Security fingerprint", node.map { "\(String($0.spkiPinHex.prefix(16)))…" } ?? "—"),
+            ("Device", node?.deviceId ?? "—"),
+            ("Protection level", ObexTheme.profileDisplayName(selectedProfile)),
+            ("Audit log", auditVerified ? "Verified" : "Unverified"),
+            ("Connected devices", "\(peersCount)"),
         ]
         if !connError.isEmpty { rows.append(("Error", connError)) }
         return rows
@@ -287,7 +288,10 @@ struct ContentView: View {
             runningJob = false
             activeJobId = ""
             let dry = data["dryRun"] as? Bool ?? false
-            whisperText = "\(dry ? "Dry run" : "Live swap"): \(data["succeeded"] as? Int ?? 0) swapped · \(data["skipped"] as? Int ?? 0) skipped · \(data["failed"] as? Int ?? 0) failed"
+            let ok = data["succeeded"] as? Int ?? 0
+            let fail = data["failed"] as? Int ?? 0
+            let label = dry ? "Test" : "Rotated"
+            whisperText = fail == 0 ? "\(label) · \(ok) passed" : "\(label) · \(ok) ok · \(fail) failed"
         }
     }
 

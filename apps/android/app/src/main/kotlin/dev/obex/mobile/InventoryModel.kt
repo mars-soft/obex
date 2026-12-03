@@ -168,6 +168,6 @@ object InventoryParser {
         return isRsaAlg(a) || a.contains("ecdsa") || a.contains("ecdh") ||
             a == "es256" || a == "es384" || a == "es512" ||
             a.contains("ed25519") || a.contains("ed448") || a == "eddsa" ||
-            a == "x25519" || a == "x448" || a == "dsa"
+            a == "x25519" || a == "age-x25519" || a == "x448" || a == "dsa"
     }
 }

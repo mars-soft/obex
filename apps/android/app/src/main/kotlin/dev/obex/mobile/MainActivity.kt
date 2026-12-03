@@ -346,7 +346,7 @@ class MainActivity : Activity() {
         } else {
             val unit = if (ids.size == 1) "key" else "keys"
             val label = "${ObexTheme.profileDisplayName(selectedProfile)} · ${ids.size} $unit"
-            BiometricGate.confirmSwap(this, label, !forceAll) { exec() }
+            BiometricGate.confirmSwap(this, label, false) { exec() }
         }
     }
 

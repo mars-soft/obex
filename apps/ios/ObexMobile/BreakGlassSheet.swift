@@ -224,7 +224,8 @@ private struct PlaybookDarkRow: View {
                     .font(.system(size: 18))
                     .foregroundStyle(ObexTheme.inkDim)
             }
-            Text("\(item.summary.scenario.replacingOccurrences(of: "-", with: " "))  ·  \(stepCount) step\(stepCount == 1 ? "" : "s")  ·  \(item.summary.tier)")
+            let tierLabel = item.summary.tier == "portal-checklist" ? "Manual checklist" : "Runs from phone"
+            Text("\(item.summary.scenario.replacingOccurrences(of: "-", with: " "))  ·  \(stepCount) step\(stepCount == 1 ? "" : "s")  ·  \(tierLabel)")
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(ObexTheme.inkMute)
         }

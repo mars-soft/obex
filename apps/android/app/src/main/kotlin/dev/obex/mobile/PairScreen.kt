@@ -34,7 +34,7 @@ class PairScreen(
         }
 
         titleView = TextView(activity).apply {
-            text = "Pair a node"
+            text = "Connect computer"
             setTextColor(ObexTheme.ink)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
             typeface = ObexTheme.fontMedium
@@ -115,7 +115,7 @@ class PairScreen(
     }
 
     fun setRePairMode(rePairing: Boolean) {
-        titleView.text = if (rePairing) "Change node" else "Pair a node"
+        titleView.text = if (rePairing) "Switch computer" else "Connect computer"
         cancelButton.visibility = if (rePairing) View.VISIBLE else View.GONE
         if (rePairing) {
             uriInput.setText("")
