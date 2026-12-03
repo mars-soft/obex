@@ -11,7 +11,7 @@ Obex handles the deterministic work in code (scanning repos for `.env.example`, 
 
 1. **NEVER read or embed secret values.** `obex_save_playbook` rejects secret patterns (`AKIA...`, `ghp_...`, `dp.st....`, `tskey-...`, `sk_live_...`, PEM blocks).
 2. **NEVER leave placeholder values** (`REPLACE_*`, `TODO_*`, `CHANGEME`, `<ID>`). `obex_validate_playbook` rejects them.
-3. **NEVER self-approve playbooks.** Saved playbooks start as `DRAFT`, `obex_save_playbook` refuses to overwrite already-armed playbooks, and `obex playbook approve` requires an interactive TTY (or biometric pinning directly on the user's phone, which stores its own SHA-256 trust root independent of the host). Always give the user the exact approval command or instruct them to tap **Approve & pin on phone**.
+3. **NEVER self-approve playbooks.** Saved playbooks start as `DRAFT`, `obex_save_playbook` refuses to overwrite already-armed playbooks, and `obex playbook approve` requires an interactive TTY (or biometric locking directly on the user's phone, which stores its own SHA-256 trust root independent of the host). Always give the user the exact approval command or instruct them to tap **Approve & lock on phone** inside **Emergency kill-switch**.
 4. **NEVER revoke a token before steps that still use the same `credentialRef`.** Keep downstream app/DB steps early (`order 10–35`), infra/restarts mid (`order 40–75`), and Tailscale/GitHub/admin token kills last (`order 80–95`).
 
 ## Exact 3-Step "Fill in the Blanks" Workflow
@@ -46,10 +46,10 @@ For each item in `fillInTheBlanks`:
 Call **`obex_audit_coverage`** (or CLI `obex playbook audit`). Confirm there are zero hard validation errors, then present the user with:
 1. Summary of all scaffolded + filled draft playbooks (`id`, `scenario`, `steps`, `sha256`).
 2. Any **warnings** reported by `obex_audit_coverage` (for example, encryption secrets without a version var, or Doppler secrets that require a Fly/Vercel restart step).
-3. Exact `credentialRef` tokens to add in **Obex Mobile -> Phone Token Vault** (with least-privilege scopes from `obex_list_providers`).
-4. Approval commands (`obex playbook approve <id>`) or instruction to tap **Approve SHA-256 hash** and **Test preflight (dry run)** on the phone.
+3. Exact `credentialRef` tokens to add in **Obex Mobile -> Saved cloud tokens** (with least-privilege scopes from `obex_list_providers`).
+4. Approval commands (`obex playbook approve <id>`) or instruction to tap **Approve & lock on phone** and **Test safely (dry run)** inside **Emergency kill-switch** on the phone.
 
-## Post-Quantum Eviction Workflow (`pqc-evict-2026` / `v0.2.0`)
+## Post-Quantum Eviction Workflow (`pqc-evict-2026` / `v0.2.1`)
 
 Use this sequence when migrating away from RSA, ECDSA, Ed25519, and classical X25519 under the `pqc-evict-2026` (or `symmetric-lockdown`) profile:
 

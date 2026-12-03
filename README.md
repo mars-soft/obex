@@ -18,7 +18,7 @@
 
 Everyone is worried about RSA and public-key encryption getting cracked — by quantum computers, a surprise math breakthrough, or a stolen laptop at 2 AM. The scary reality is that most teams don't even know where all their keys are hidden, and replacing them under fire means hours of panic and broken production apps.
 
-**Obex solves both problems before an emergency hits.** It scans your repos, servers, and cloud accounts to find every vulnerable key and cipher, lets you swap them live with **zero downtime**, and puts an emergency **Break Glass** switch on your iPhone or Android that revokes cloud access over cellular — **even if your laptop or server is dead or compromised.**
+**Obex solves both problems before an emergency hits.** It scans your repos, servers, and cloud accounts to find every vulnerable key and cipher, lets you swap them live with **zero downtime**, and puts an **Emergency kill-switch** on your iPhone or Android that revokes cloud access over cellular — **even if your laptop or server is dead or compromised.**
 
 ![Live Key Rotation — Vulnerable RSA to Ed25519 to Quantum-Resistant HMAC-256](docs/images/obex-live-rotation.png)
 
@@ -28,11 +28,11 @@ Everyone is worried about RSA and public-key encryption getting cracked — by q
 
 | What keeps you up at night | What Obex does in seconds |
 | --- | --- |
-| **"What if RSA or elliptic-curve encryption breaks tomorrow?"** | Flip **Incident Mode** (`Evict RSA+ECC` or `All public-key compromised`). Obex immediately re-plans your fleet and hot-swaps every managed signing key into NIST FIPS 204 `ML-DSA-65` or quantum-resistant symmetric `HMAC-256` (`HS256`) with a signed audit trail. |
-| **"I don't even know where all our keys and weak ciphers live."** | `obex discover` scans local hosts (OpenSSH, GPG, Tailscale), repositories (`*.obex-keyring.json`, `.env` schemas, hardcoded crypto calls), and cloud brokers — reporting only real, observed assets. |
+| **"What if RSA or elliptic-curve encryption breaks tomorrow?"** | Switch **Protection level** (**Quantum-ready** or **Emergency lockdown**) right from the home screen. Obex immediately re-plans your fleet and hot-swaps every managed signing key into NIST FIPS 204 `ML-DSA-65` or quantum-resistant symmetric `HMAC-256` (`HS256`) with a signed audit trail. |
+| **"I don't even know where all our keys and weak ciphers live."** | `obex discover` scans local hosts (OpenSSH, GPG, Tailscale), repositories (`*.obex-keyring.json`, `.env` schemas, hardcoded crypto calls), and cloud brokers (including post-quantum `age1pq1` backup keys) — reporting only real, observed assets. |
 | **"Key rotations break production and log everyone out."** | Obex uses an atomic **4-phase hot-swap** (`Stage → Verify canary → Promote → Retire`). Old tokens stay valid during cutover, canary verification runs before promotion, and any error rolls back automatically. |
-| **"My laptop got stolen or a token leaked and I'm away from my desk."** | Open Obex on your phone, pass Face ID / Biometrics, and hit **Break Glass**. Pre-approved containment playbooks run **directly from your phone** using credentials locked in your phone's Secure Enclave / StrongBox — no server required. |
-| **"Hardcoded legacy crypto keeps sneaking back into repos."** | Run `obex check` in CI to fail PRs that reintroduce banned algorithms, and tap **Agent brief** (`obex prompt`) to copy exact file-and-line remediation instructions for any manual code fix. |
+| **"My laptop got stolen or a token leaked and I'm away from my desk."** | Open Obex on your phone, pass Face ID / Biometrics, and open **Emergency kill-switch**. Pre-approved containment playbooks run **directly from your phone** using credentials locked in your phone's Secure Enclave / StrongBox — no server required. |
+| **"Hardcoded legacy crypto keeps sneaking back into repos."** | Run `obex check` in CI to fail PRs that reintroduce banned algorithms, and tap **Copy fix list** (`obex prompt`) to copy exact file-and-line remediation instructions for any manual code fix. |
 
 ---
 
@@ -95,7 +95,7 @@ export OBEX_STATE_DIR="$DEMO/state"
 # 1. Scan the repo — Obex discovers the RS256 keyring automatically
 obex scan -repos "$DEMO/demo-app" -host=false
 
-# 2. Preview what Standard posture wants to fix (zero disk changes)
+# 2. Preview what Normal protection wants to fix (zero disk changes)
 obex swap -profile pq-hybrid-2026
 
 # 3. Rotate LIVE: RS256 -> EdDSA (stages new key, verifies canary, promotes, retires RSA)
@@ -209,12 +209,12 @@ open ObexMobile.xcodeproj
 
 ---
 
-## Break-Glass Containment & AI-Safe MCP Server
+## Emergency Kill-Switch & AI-Safe MCP Server
 
-When a laptop disappears, a VPS is compromised, or an API token leaks, waiting on SSH or CI is too slow. Obex ships with deterministic break-glass playbook templates across 32 allowlisted cloud and infrastructure providers (Cloudflare, GitHub, Tailscale, AWS SigV4, Doppler, Hetzner, Fly, GCP, Vault, Vercel, and more).
+When a laptop disappears, a VPS is compromised, or an API token leaks, waiting on SSH or CI is too slow. Obex ships with deterministic emergency kill-switch playbook templates across 32 allowlisted cloud and infrastructure providers (Cloudflare, GitHub, Tailscale, AWS SigV4, Doppler, Hetzner, Fly, GCP, Vault, Vercel, and more).
 
-- **Phone-direct execution:** Store emergency revocation tokens in your phone's encrypted **Phone Token Vault** and run approved playbooks straight from iOS or Android over cellular — even if your server is offline.
-- **Human-locked approval:** AI agents can inspect inventory and draft, validate, audit, or dry-run playbooks over stdio MCP (`obex mcp` + [skills/obex-break-glass/SKILL.md](skills/obex-break-glass/SKILL.md)), **but cannot approve or execute them.** Every playbook is locked to its exact SHA-256 hash by a human via interactive TTY (`obex playbook approve`) or on-phone biometrics before it can run.
+- **Phone-direct execution:** Store emergency revocation tokens in your phone's encrypted **Saved cloud tokens** store and run approved playbooks straight from iOS or Android over cellular — even if your server is offline.
+- **Human-locked approval:** AI agents can inspect inventory and draft, validate, audit, or dry-run playbooks over stdio MCP (`obex mcp` + [skills/obex-break-glass/SKILL.md](skills/obex-break-glass/SKILL.md)), **but cannot approve or execute them.** Every playbook is locked to its exact SHA-256 hash by a human via interactive TTY (`obex playbook approve`) or **Approve & lock on phone** biometrics before it can run.
 
 ```bash
 obex playbook scaffold --write
@@ -228,12 +228,12 @@ obex playbook approve <playbook-id>
 
 Built-in profiles cover day-to-day hardening and emergency crypto breaks — or pass your own JSON policy with `-profile path/to/policy.json`:
 
-| Profile | Mode | What it enforces |
+| Profile | Protection level | What it enforces |
 | --- | --- | --- |
-| `pq-hybrid-2026` | **Standard** | Upgrades RSA and legacy ciphers to `Ed25519`, `AES-256-GCM`, and post-quantum hybrid TLS (`X25519MLKEM768`). |
-| `rsa-evict-2026` | **RSA compromised** | Flags every RSA key and hardcoded RSA call across your fleet for immediate replacement. |
-| `pqc-evict-2026` | **RSA + ECC compromised** | Bans RSA, ECDSA, Ed25519, and classical X25519; migrates signing to NIST FIPS 204 `ML-DSA-65` and key exchange to `X25519MLKEM768`. |
-| `symmetric-lockdown` | **All public-key compromised** | Evicts RSA, ECDSA, and Ed25519 into quantum-resistant symmetric `HMAC-256` (`HS256`) and `AES-256-GCM`. |
+| `pq-hybrid-2026` | **Normal** | Upgrades RSA and legacy ciphers to `Ed25519`, `AES-256-GCM`, and post-quantum hybrid TLS (`X25519MLKEM768`). |
+| `rsa-evict-2026` | **Replace RSA** | Flags every RSA key and hardcoded RSA call across your fleet for immediate replacement. |
+| `pqc-evict-2026` | **Quantum-ready** | Bans RSA, ECDSA, Ed25519, and classical X25519; migrates signing to NIST FIPS 204 `ML-DSA-65` and key exchange to `X25519MLKEM768`. |
+| `symmetric-lockdown` | **Emergency lockdown** | Last resort: evicts RSA, ECDSA, and Ed25519 into quantum-resistant symmetric `HMAC-256` (`HS256`) and `AES-256-GCM`. |
 
 Gate pull requests in CI so weak crypto never creeps back in:
 
@@ -249,13 +249,13 @@ obex prompt -profile pq-hybrid-2026 -copy
 
 ---
 
-## Building Release Archives
+## Building Release Archives & Installers
 
 ```bash
-./scripts/build-release.sh v0.1.0
+./scripts/build-release.sh v0.2.1
 ```
 
-Produces stripped `linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm64` archives plus `SHA256SUMS` in `dist/`.
+Verifies README/skill label sync, builds stripped `linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm64` CLI archives, builds and verifies the signed Android APK when Android SDK + keystore variables are set, writes `SHA256SUMS`, and prints the full release receipt checklist (CLI, Android APK, iOS IPA, README, playbooks/skill, and website).
 
 ## Security
 
