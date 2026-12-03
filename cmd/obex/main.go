@@ -367,6 +367,7 @@ func cmdServe(stateDir string, args []string) error {
 	localAddr := fs.String("local", "127.0.0.1:8787", "local web UI listen address")
 	remoteAddr := fs.String("remote", "127.0.0.1:9443", "direct tailnet PQ-TLS listen address")
 	advertise := fs.String("advertise", "", "tailnet host:port embedded in pairing URIs")
+	sandboxRepos := fs.String("sandbox-repos", os.Getenv("OBEX_SANDBOX_REPOS"), "comma-separated repo dirs; confines /api/v1/scan strictly to these repos (disables host/broker discovery)")
 	_ = fs.Parse(args)
 
 	store, err := inventory.Open(stateDir)
@@ -388,6 +389,10 @@ func cmdServe(stateDir string, args []string) error {
 	}
 
 	srv := remote.NewServer(store, auth, connectors.NewDefaultRegistry(), adv, pinned.SPKIPinHex)
+	if sb := splitCSV(*sandboxRepos); len(sb) > 0 {
+		srv.SetSandboxRepos(sb)
+		fmt.Printf("obex sandbox:    %s (host & broker discovery disabled)\n", strings.Join(sb, ", "))
+	}
 	localHTTP := &http.Server{Addr: *localAddr, Handler: srv.LocalHandler(), ReadHeaderTimeout: 10 * time.Second}
 	remoteHTTP := &http.Server{Addr: *remoteAddr, Handler: srv.RemoteHandler(), TLSConfig: pinned.Config, ReadHeaderTimeout: 10 * time.Second}
 

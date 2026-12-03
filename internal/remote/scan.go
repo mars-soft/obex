@@ -21,8 +21,19 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request, actor string
 	}
 	_ = json.Unmarshal(body, &req)
 	var found []inventory.Asset
+	sandboxDirs := s.getSandboxRepos()
 	isFullAuto := req.Auto || (len(req.Paths) == 0 && len(req.FleetFiles) == 0 && !req.Host)
-	if isFullAuto {
+	if len(sandboxDirs) > 0 {
+		isFullAuto = true
+		for _, dir := range sandboxDirs {
+			ra, err := scanner.ScanRepo(dir)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			found = append(found, ra...)
+		}
+	} else if isFullAuto {
 		scanCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 45*time.Second)
 		defer cancel()
 		da, _, err := scanner.AutoDiscover(scanCtx, scanner.DiscoverOptions{
