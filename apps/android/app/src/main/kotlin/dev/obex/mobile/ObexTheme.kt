@@ -78,6 +78,11 @@ object ObexTheme {
 
     fun styleCta(ctx: Context, btn: Button, fill: Int, textColor: Int, enabled: Boolean) {
         btn.isEnabled = enabled
+        if (!enabled) {
+            btn.animate().cancel()
+            btn.scaleX = 1f
+            btn.scaleY = 1f
+        }
         btn.setTextColor(if (enabled) textColor else inkMute)
         val content = roundedBg(ctx, if (enabled) fill else surfaceMuted, 8)
         if (!enabled) {
@@ -112,9 +117,8 @@ object ObexTheme {
             setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14))
             styleCta(ctx, this, fill, textColor, true)
             setOnTouchListener { v, ev ->
-                if (!v.isEnabled) return@setOnTouchListener false
                 when (ev.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.975f).scaleY(0.975f).setDuration(70L).start()
+                    MotionEvent.ACTION_DOWN -> if (v.isEnabled) v.animate().scaleX(0.975f).scaleY(0.975f).setDuration(70L).start()
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
                 }
                 false

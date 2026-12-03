@@ -48,7 +48,9 @@ object BreakGlassSheet {
                 if (idx > 0) listBox.addView(ObexTheme.divider(activity))
                 listBox.addView(buildPlaybookRow(activity, pbWrap, creds) {
                     PlaybookDetailSheet.show(activity, io, pbWrap, creds, onApproveOnNode, showToast) {
-                        onSyncFromNode { renderPlaybooks() }
+                        onSyncFromNode {
+                            if (sheetBox.isAttachedToWindow) renderPlaybooks()
+                        }
                     }
                 })
             }
@@ -130,7 +132,9 @@ object BreakGlassSheet {
 
             renderPlaybooks()
             if (VaultStore.loadCachedPlaybooks(activity).isEmpty()) {
-                runSync(userInitiated = false)
+                box.post {
+                    if (box.isAttachedToWindow) runSync(userInitiated = false)
+                }
             }
         }.show()
     }

@@ -227,57 +227,60 @@ object PlaybookDetailSheet {
                         if (upd.status != "RUNNING") updates.add(upd)
                     }
                     val seenIds = updates.map { it.stepId }.toSet()
-                    updates.forEachIndexed { idx, upd ->
-                        val delayMs = (idx + 1) * 260L
+                    activity.runOnUiThread {
+                        if (!box.isAttachedToWindow) return@runOnUiThread
+                        updates.forEachIndexed { idx, upd ->
+                            val delayMs = (idx + 1) * 260L
+                            box.postDelayed({
+                                if (!box.isAttachedToWindow) return@postDelayed
+                                stepViews[upd.stepId]?.let { tv ->
+                                    val prefix = when (upd.status) {
+                                        "OK" -> "✓ Done"
+                                        "FAILED" -> "! Failed"
+                                        "PORTAL" -> "→ Manual step"
+                                        else -> upd.status
+                                    }
+                                    tv.text = "$prefix · ${upd.message}"
+                                    tv.setTextColor(when (upd.status) {
+                                        "OK" -> ObexTheme.live
+                                        "FAILED" -> ObexTheme.ember
+                                        "PORTAL" -> ObexTheme.warn
+                                        else -> ObexTheme.inkDim
+                                    })
+                                }
+                                updates.getOrNull(idx + 1)?.let { next ->
+                                    stepViews[next.stepId]?.let { nextTv ->
+                                        nextTv.text = "● Running…"
+                                        nextTv.setTextColor(ObexTheme.warn)
+                                    }
+                                }
+                            }, delayMs)
+                        }
+                        val finishDelay = (updates.size.coerceAtLeast(1) * 260L) + 120L
                         box.postDelayed({
                             if (!box.isAttachedToWindow) return@postDelayed
-                            stepViews[upd.stepId]?.let { tv ->
-                                val prefix = when (upd.status) {
-                                    "OK" -> "✓ Done"
-                                    "FAILED" -> "! Failed"
-                                    "PORTAL" -> "→ Manual step"
-                                    else -> upd.status
-                                }
-                                tv.text = "$prefix · ${upd.message}"
-                                tv.setTextColor(when (upd.status) {
-                                    "OK" -> ObexTheme.live
-                                    "FAILED" -> ObexTheme.ember
-                                    "PORTAL" -> ObexTheme.warn
-                                    else -> ObexTheme.inkDim
-                                })
-                            }
-                            updates.getOrNull(idx + 1)?.let { next ->
-                                stepViews[next.stepId]?.let { nextTv ->
-                                    nextTv.text = "● Running…"
-                                    nextTv.setTextColor(ObexTheme.warn)
+                            stepIds.filter { it !in seenIds }.forEach { sid ->
+                                stepViews[sid]?.let { tv ->
+                                    tv.text = "Skipped"
+                                    tv.setTextColor(ObexTheme.inkMute)
                                 }
                             }
-                        }, delayMs)
+                            setBusy(false, dryRun)
+                            val bannerMsg = when {
+                                dryRun && ok -> "✓ Test passed — ${steps.length()} of ${steps.length()} $stepWord verified"
+                                dryRun && lastErrorMsg.isNotBlank() -> "! Test failed: $lastErrorMsg"
+                                dryRun -> "! Test found issues"
+                                ok -> "✓ Kill-switch completed — ${steps.length()} $stepWord finished"
+                                lastErrorMsg.isNotBlank() -> "! $lastErrorMsg"
+                                else -> "! Kill-switch stopped on error"
+                            }
+                            setRunBanner(
+                                bannerMsg,
+                                if (ok) ObexTheme.live else ObexTheme.ember,
+                                if (ok) ObexTheme.surfaceMuted else ObexTheme.emberTint
+                            )
+                        }, finishDelay)
                     }
-                    val finishDelay = (updates.size.coerceAtLeast(1) * 260L) + 120L
-                    box.postDelayed({
-                        if (!box.isAttachedToWindow) return@postDelayed
-                        stepIds.filter { it !in seenIds }.forEach { sid ->
-                            stepViews[sid]?.let { tv ->
-                                tv.text = "Skipped"
-                                tv.setTextColor(ObexTheme.inkMute)
-                            }
-                        }
-                        setBusy(false, dryRun)
-                        val bannerMsg = when {
-                            dryRun && ok -> "✓ Test passed — ${steps.length()} of ${steps.length()} $stepWord verified"
-                            dryRun && lastErrorMsg.isNotBlank() -> "! Test failed: $lastErrorMsg"
-                            dryRun -> "! Test found issues"
-                            ok -> "✓ Kill-switch completed — ${steps.length()} $stepWord finished"
-                            lastErrorMsg.isNotBlank() -> "! $lastErrorMsg"
-                            else -> "! Kill-switch stopped on error"
-                        }
-                        setRunBanner(
-                            bannerMsg,
-                            if (ok) ObexTheme.live else ObexTheme.ember,
-                            if (ok) ObexTheme.surfaceMuted else ObexTheme.emberTint
-                        )
-                    }, finishDelay)
                 }
             }
 
