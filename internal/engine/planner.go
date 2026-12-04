@@ -24,6 +24,7 @@ type SwapPlan struct {
 	GeneratedAt   time.Time    `json:"generatedAt"`
 	TotalAssets   int          `json:"totalAssets"`
 	Compliant     int          `json:"compliant"`
+	VendorLocked  int          `json:"vendorLocked,omitempty"`
 	Automated     int          `json:"automated"`
 	ManualBlocked int          `json:"manualBlocked"`
 	Actions       []PlanAction `json:"actions"`
@@ -43,6 +44,10 @@ func BuildPlan(assets []inventory.Asset, prof profile.CryptoProfile, forceRotate
 	tag := hex.EncodeToString(nonce[:])
 
 	for i, a := range assets {
+		if a.Readiness == inventory.ReadinessVendorLocked && a.Metadata["kind"] == "code" {
+			plan.VendorLocked++
+			continue
+		}
 		compliant := prof.IsCompliant(a.Slot, a.CurrentAlg)
 		if compliant && !forceRotateAll {
 			plan.Compliant++

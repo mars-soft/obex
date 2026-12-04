@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mars-soft/obex/internal/inventory"
+	"github.com/mars-soft/obex/internal/tlsprobe"
 )
 
 func discoverVaultsAndBrokers(ctx context.Context, now time.Time) ([]inventory.Asset, int) {
@@ -128,14 +129,50 @@ func probeCloudflare(ctx context.Context, now time.Time) []inventory.Asset {
 	if token == "" {
 		return nil
 	}
-	tctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	return probeCloudflareWith(ctx, "https://api.cloudflare.com/client/v4", token, &http.Client{Timeout: 4 * time.Second}, tlsprobe.ProbeHost, now)
+}
+
+func fetchCFSetting(ctx context.Context, client *http.Client, url, token string) (string, int) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", 0
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", 0
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return "", resp.StatusCode
+	}
+	var payload struct {
+		Result struct {
+			Value string `json:"value"`
+		} `json:"result"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&payload) != nil {
+		return "", resp.StatusCode
+	}
+	return strings.TrimSpace(payload.Result.Value), resp.StatusCode
+}
+
+func probeCloudflareWith(
+	ctx context.Context,
+	apiBase, token string,
+	client *http.Client,
+	probeFn func(context.Context, string) (tlsprobe.Result, error),
+	now time.Time,
+) []inventory.Asset {
+	base := strings.TrimRight(apiBase, "/")
+	tctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(tctx, http.MethodGet, "https://api.cloudflare.com/client/v4/zones?per_page=50", nil)
+	req, err := http.NewRequestWithContext(tctx, http.MethodGet, base+"/zones?per_page=50", nil)
 	if err != nil {
 		return nil
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	resp, err := client.Do(req)
 	if err != nil || resp.StatusCode >= 300 {
 		if resp != nil {
 			resp.Body.Close()
@@ -154,16 +191,68 @@ func probeCloudflare(ctx context.Context, now time.Time) []inventory.Asset {
 	}
 	var out []inventory.Asset
 	for _, z := range body.Result {
+		minTLS, _ := fetchCFSetting(tctx, client, base+"/zones/"+z.ID+"/settings/min_tls_version", token)
+		tls13, _ := fetchCFSetting(tctx, client, base+"/zones/"+z.ID+"/settings/tls_1_3", token)
+		originPQ, originCode := fetchCFSetting(tctx, client, base+"/zones/"+z.ID+"/cache/origin_post_quantum_encryption", token)
+		if originPQ == "" && (originCode == http.StatusBadRequest || originCode == http.StatusNotFound || originCode == http.StatusMethodNotAllowed) {
+			originPQ = "auto"
+		}
+		edgeCurve := ""
+		edgePQ := false
+		if probeFn != nil {
+			pctx, pcancel := context.WithTimeout(tctx, 3*time.Second)
+			if res, perr := probeFn(pctx, z.Name); perr == nil {
+				edgeCurve = res.CurveName
+				edgePQ = res.IsTLS13 && res.IsPQ
+			}
+			pcancel()
+		}
+
+		originOK := strings.EqualFold(originPQ, "preferred") || strings.EqualFold(originPQ, "supported") || strings.EqualFold(originPQ, "auto")
+		curAlg := "X25519"
+		if edgePQ && minTLS == "1.3" && originOK {
+			curAlg = edgeCurve
+			if curAlg == "" {
+				curAlg = "x25519mlkem768"
+			}
+		} else if minTLS != "" && minTLS != "1.3" {
+			curAlg = "tls-" + minTLS
+		}
+
 		label := "Cloudflare TLS · " + z.Name
+		detailParts := []string{}
+		if minTLS != "" {
+			detailParts = append(detailParts, "min TLS "+minTLS)
+		}
+		if edgeCurve != "" {
+			detailParts = append(detailParts, "edge "+edgeCurve)
+		}
+		if originPQ != "" {
+			detailParts = append(detailParts, "origin PQ "+originPQ)
+		}
+		purpose := "Edge & origin TLS 1.3 post-quantum key exchange for " + z.Name
+		if len(detailParts) > 0 {
+			purpose += " (" + strings.Join(detailParts, ", ") + ")"
+		}
 		out = append(out, inventory.Asset{
 			ID: assetID("cf-zone", z.ID), Name: label, Scope: "broker:cloudflare", Location: "cloudflare://zones/" + z.Name,
-			Slot: "kex.tls", CurrentAlg: "X25519", Readiness: inventory.ReadinessAPIRotate, Connector: "cloudflare",
+			Slot: "kex.tls", CurrentAlg: curAlg, Readiness: inventory.ReadinessAPIRotate, Connector: "cloudflare",
 			Metadata: map[string]string{
-				"zoneId": z.ID, "zoneName": z.Name, "source": "cloudflare-api", "label": label,
-				"kind": "setting", "issuer": "Cloudflare", "rotation": "auto",
-				"purpose": "Edge TLS 1.3 and post-quantum key exchange policy for " + z.Name, "usedBy": z.Name,
-				"impact": "Enforces TLS 1.3 minimum on Cloudflare edge; legacy TLS 1.2 clients blocked.",
-				"tags":   "broker:cloudflare,tls",
+				"zoneId":        z.ID,
+				"zoneName":      z.Name,
+				"minTlsVersion": minTLS,
+				"tls13":         tls13,
+				"originPq":      originPQ,
+				"edgeCurve":     edgeCurve,
+				"source":        "cloudflare-api",
+				"label":         label,
+				"kind":          "setting",
+				"issuer":        "Cloudflare",
+				"rotation":      "auto",
+				"purpose":       purpose,
+				"usedBy":        z.Name,
+				"impact":        "Enforces TLS 1.3 + X25519MLKEM768 hybrid PQ key exchange on Cloudflare edge and origin; legacy TLS 1.2 clients blocked.",
+				"tags":          "broker:cloudflare,tls,pq",
 			},
 			LastScannedAt: now,
 		})

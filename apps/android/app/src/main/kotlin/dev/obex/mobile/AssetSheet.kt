@@ -83,6 +83,7 @@ object AssetSheet {
             val capability = when (item.rotation) {
                 RotationMode.AUTO -> "Automatic rotation via ${item.connector.ifBlank { "Obex" }}"
                 RotationMode.GUIDED -> "Guided rotation — update via ${item.issuer}"
+                RotationMode.VENDOR -> "Vendor-locked protocol — controlled by ${item.issuer}"
                 RotationMode.MANUAL -> if (item.kind == AssetKind.CODE) "Manual code change" else "Manual rotation"
             }
             addField(activity, content, "Rotation", capability, mono = false)

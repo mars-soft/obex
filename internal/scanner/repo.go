@@ -122,9 +122,11 @@ type fileHit struct {
 }
 
 type ruleGroup struct {
-	rule repoRule
-	hits []fileHit
-	seen map[string]bool
+	rule       repoRule
+	vendorName string
+	vendorDesc string
+	hits       []fileHit
+	seen       map[string]bool
 }
 
 func isObexModule(absRoot string) bool {
@@ -210,37 +212,65 @@ func ScanRepo(root string) ([]inventory.Asset, error) {
 		if count == 1 {
 			label = fmt.Sprintf("%s · %s", g.rule.name, filepath.Base(strings.Split(g.hits[0].display, ":")[0]))
 		}
+		if g.vendorName != "" {
+			if count == 1 {
+				label = fmt.Sprintf("%s (%s) · %s", g.vendorName, g.rule.alg, filepath.Base(strings.Split(g.hits[0].display, ":")[0]))
+			} else {
+				label = fmt.Sprintf("%s (%s) · %d %s", g.vendorName, g.rule.alg, count, noun)
+			}
+		}
 		displays := make([]string, 0, count)
 		absPaths := make([]string, 0, count)
 		for _, h := range g.hits {
 			displays = append(displays, h.display)
 			absPaths = append(absPaths, h.abs)
 		}
+		readiness := g.rule.readiness
+		connector := g.rule.connector
+		rotation := "manual"
+		purpose := g.rule.purpose
+		impact := g.rule.impact
+		tags := fmt.Sprintf("project:%s,code", strings.ToLower(repoName))
+		id := assetID("repo-code", repoName, g.rule.slot, g.rule.alg)
+		if g.vendorName != "" {
+			readiness = inventory.ReadinessVendorLocked
+			connector = "vendor-protocol"
+			rotation = "vendor"
+			purpose = g.vendorDesc
+			impact = "External vendor controls this algorithm. Do not swap locally or third-party integration will break."
+			tags = fmt.Sprintf("project:%s,code,vendor-locked", strings.ToLower(repoName))
+			id = assetID("repo-vendor", repoName, g.vendorName, g.rule.slot, g.rule.alg)
+		}
+		meta := map[string]string{
+			"repo":     repoName,
+			"absPath":  g.hits[0].abs,
+			"source":   "repo-scan",
+			"kind":     "code",
+			"issuer":   repoName,
+			"rotation": rotation,
+			"count":    fmt.Sprintf("%d", count),
+			"files":    strings.Join(displays, "\n"),
+			"absFiles": strings.Join(absPaths, "\n"),
+			"label":    label,
+			"purpose":  purpose,
+			"usedBy":   repoName,
+			"impact":   impact,
+			"tags":     tags,
+		}
+		if g.vendorName != "" {
+			meta["vendor"] = g.vendorName
+			meta["issuer"] = g.vendorName
+		}
 		assets = append(assets, inventory.Asset{
-			ID:         assetID("repo-code", repoName, g.rule.slot, g.rule.alg),
-			Name:       label,
-			Scope:      "repo:" + repoName,
-			Location:   g.hits[0].display,
-			Slot:       g.rule.slot,
-			CurrentAlg: g.rule.alg,
-			Readiness:  g.rule.readiness,
-			Connector:  g.rule.connector,
-			Metadata: map[string]string{
-				"repo":     repoName,
-				"absPath":  g.hits[0].abs,
-				"source":   "repo-scan",
-				"kind":     "code",
-				"issuer":   repoName,
-				"rotation": "manual",
-				"count":    fmt.Sprintf("%d", count),
-				"files":    strings.Join(displays, "\n"),
-				"absFiles": strings.Join(absPaths, "\n"),
-				"label":    label,
-				"purpose":  g.rule.purpose,
-				"usedBy":   repoName,
-				"impact":   g.rule.impact,
-				"tags":     fmt.Sprintf("project:%s,code", strings.ToLower(repoName)),
-			},
+			ID:            id,
+			Name:          label,
+			Scope:         "repo:" + repoName,
+			Location:      g.hits[0].display,
+			Slot:          g.rule.slot,
+			CurrentAlg:    g.rule.alg,
+			Readiness:     readiness,
+			Connector:     connector,
+			Metadata:      meta,
 			LastScannedAt: now,
 		})
 	}
@@ -254,9 +284,10 @@ func collectFileMatches(repoName, absRoot, rel, fullPath string, groups map[stri
 		return
 	}
 	text := string(raw)
-	if !hasCryptoHint(text) {
+	if isObexManagedHelper(text) || !hasCryptoHint(text) {
 		return
 	}
+	vm, isVendor := detectVendorProtocol(rel, text)
 	sc := bufio.NewScanner(strings.NewReader(text))
 	sc.Buffer(make([]byte, 0, 64*1024), 512*1024)
 	lineNo := 0
@@ -270,10 +301,21 @@ func collectFileMatches(repoName, absRoot, rel, fullPath string, groups map[stri
 			if !rule.pattern.MatchString(line) {
 				continue
 			}
+			applyVendor := isVendor && (rule.slot == "sign.software" || rule.slot == "sign.tls")
 			key := rule.slot + "|" + rule.alg
+			if applyVendor {
+				key = "vendor|" + vm.name + "|" + rule.slot + "|" + rule.alg
+			}
 			g := groups[key]
 			if g == nil {
-				g = &ruleGroup{rule: rule, seen: map[string]bool{}}
+				g = &ruleGroup{
+					rule: rule,
+					seen: map[string]bool{},
+				}
+				if applyVendor {
+					g.vendorName = vm.name
+					g.vendorDesc = vm.detail
+				}
 				groups[key] = g
 			}
 			if !g.seen[rel] {

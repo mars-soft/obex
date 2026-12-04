@@ -1,0 +1,67 @@
+# Changelog
+
+All notable changes to Obex are documented in this file.
+
+## [v0.2.5] - 2026-12-03
+
+### Added
+- **Vendor-locked protocol separation:** Automatically classifies third-party vendor-controlled code protocols (Google OAuth/FCM, Cloudflare Access JWT, external OIDC/JWKS, WebAuthn/FIDO2, Apple/Google Store APIs, plus opt-in `obex:vendor-locked`) as `vendor-locked` (`rotation=vendor`). Excludes them from actionable `obex check` failures and displays a muted `Vendor` chip on Android and iOS while listing them under **Vendor-Locked Protocols (Do Not Modify)** in `obex prompt`.
+- **Cloudflare `X25519MLKEM768` post-quantum TLS:** Added `kex.tls` slot across all built-in profiles, live Go 1.26 `X25519MLKEM768` TLS probing (`internal/tlsprobe`), Cloudflare zone posture scanning (`min_tls_version`, `tls_1_3`, `origin_post_quantum_encryption`, edge curve), and full 4-phase Cloudflare upgrade + live PQ verification + automatic rollback.
+- **Single-file crypto helper & migration skill:** Added `obex helper init --lang <ts|go|py>` generating a fixed-format helper (`OBEX_MANAGED_CRYPTO_HELPER`) backed by `OBEX_KEYRING_JSON` / `*.obex-keyring.json` with `kid`-based multi-key verification, legacy verify fallback, and `needsReencrypt` for encrypted DB rows, plus [skills/obex-migrate/SKILL.md](skills/obex-migrate/SKILL.md).
+- **Direct README package links & Changelog:** Added clickable download links for Android APK, iOS IPA, CLI archives, and `SHA256SUMS` in [README.md](README.md) with version sync enforced by `scripts/check-docs-sync.sh`.
+
+### Changed
+- Mobile apps bumped to `0.2.5` (build `8`) with `Vendor` chip parity and PQ/TLS algorithm labels (`PQ-P256`, `PQ-P384`, `TLS 1.2`).
+- `Copy fix list for AI` (`obex prompt`) now directs agents to `obex helper init` and `skills/obex-migrate/SKILL.md` for first-party code while warning against modifying vendor-locked protocols.
+
+## [v0.2.4] - 2026-12-03
+
+### Fixed
+- **Tactile CTA feedback:** Added `RippleDrawable`, `0.975` press-scale animation, and haptic click feedback on Android (plus press animation on iOS) so buttons visibly depress when tapped.
+- **Inline kill-switch sync & run status:** Moved syncing indicators, timestamped sync results, offline errors, and execution results inside the kill-switch modal sheets instead of toasts behind the modal window.
+- **Clear kill-switch steps & approval flow:** Replaced technical `CSPRNG` lines and static `Ready` labels with plain-English step descriptions, rendered checklist bullets, and live `Queued` → `Running` → `Done`/`Failed`/`Skipped` transitions. Kept the detail sheet open after `Approve & lock on phone` and skipped unnecessary vault biometrics on dry runs requiring zero stored tokens.
+- Mobile apps bumped to `0.2.4` (build `7`).
+
+## [v0.2.3] - 2026-12-03
+
+### Added
+- **Verified swap receipts:** Added detailed `SwapReportSheet` on Android and iOS showing elapsed verification time, new key IDs, `(fresh keypair)` labels, 4-phase proof (`Staged → Canary verified → Promoted → Old key retired`), and an animated verification checkmark transition.
+
+### Fixed
+- **Android edge-to-edge insets:** Applied `WindowInsets.Type.systemBars()` padding so Select-mode `Rotate` and `Test first` buttons clear the Android system navigation bar.
+- Mobile apps bumped to `0.2.3` (build `6`).
+
+## [v0.2.2] - 2026-12-03
+
+### Added
+- **Sandbox scan confinement:** Added `-sandbox-repos` / `OBEX_SANDBOX_REPOS` to `obex serve` so sandbox testing rescans stay strictly isolated from host keys and external repos.
+
+### Fixed
+- **Overflow menu clarity:** Removed trailing `›` chevrons from immediate-action overflow menu items (`Rescan computer & code`, `Copy fix list for AI`, `Disconnect computer`) and visually separated them from navigation rows on Android and iOS.
+- Mobile apps bumped to `0.2.2` (build `5`).
+
+## [v0.2.1] - 2026-12-03
+
+### Added
+- **Mobile UX overhaul:** Added tappable **Protection level** home selector bar with 4 mode cards (`Normal`, `Replace RSA`, `Quantum-ready`, `Emergency lockdown`), one-tap/code/manual hero breakdown, and 3-step **Emergency kill-switch** setup guide.
+- **PQ age detection:** Detected post-quantum `age1pq1` backup keys in Doppler and 1Password vaults and skipped demo fixture files during repo scans.
+- **Docs & release gate:** Added `scripts/check-docs-sync.sh` and signed Android APK support in `scripts/build-release.sh`.
+
+## [v0.2.0] - 2026-12-03
+
+### Added
+- **`pqc-evict-2026` profile & ML-DSA-65 keyring:** Added NIST FIPS 204 `ML-DSA-65` signing keyring support, ECC code scanning, and PQ-only TLS 1.3 (`X25519MLKEM768`) mutual-HMAC mobile transport.
+- **PQ playbook templates:** Added `pqc-evict-2026` skill workflow and post-quantum age/SSH starter templates.
+
+## [v0.1.1] - 2026-12-02
+
+### Added
+- **Native mobile installers:** Published signed Android APK (`obex_v0.1.1_android.apk`) and unsigned iOS IPA (`obex_v0.1.1_ios_unsigned.ipa`), plus dedicated Obex icon and social card.
+
+### Fixed
+- Stripped host filesystem paths from `mobilecore` release binaries and fixed sub-second key ID collisions.
+
+## [v0.1.0] - 2026-12-02
+
+### Added
+- Initial public release: observed-only crypto scanner (`obex discover` / `obex scan`), 4-phase atomic hot-swap engine (`obex swap`), Ed25519-signed hash-chained audit log (`obex audit`), CI policy gating (`obex check`), Go/TS keyring SDKs, stdio MCP server (`obex mcp`), and phone-native break-glass playbooks (`pkg/obexcore`, Android, iOS).

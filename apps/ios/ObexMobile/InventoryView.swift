@@ -366,6 +366,7 @@ struct InventoryView: View {
 
     private func statusChip(_ item: InventoryItem) -> some View {
         let (label, fg): (String, Color) = {
+            if item.rotation == .vendor { return ("Vendor", ObexTheme.inkMute) }
             if !item.needsAction { return ("Safe", ObexTheme.live) }
             if item.canAutoRotate { return ("One-tap", ObexTheme.cool) }
             if item.rotation == .guided { return ("Guided", ObexTheme.warn) }

@@ -22,7 +22,13 @@ func TestBuildAgentPromptWritesBriefAndGroupsItems(t *testing.T) {
 		},
 		{
 			ID: "c1", Name: "RS256 JWT · 2 files", Slot: "sign.software", CurrentAlg: "RS256",
-			Metadata: map[string]string{"kind": "code", "purpose": "switch to Ed25519", "absFiles": "/repo/a.ts:10\n/repo/b.ts:20"},
+			Readiness: inventory.ReadinessNeedsRefactor,
+			Metadata:  map[string]string{"kind": "code", "purpose": "switch to Ed25519", "absFiles": "/repo/a.ts:10\n/repo/b.ts:20"},
+		},
+		{
+			ID: "v1", Name: "Cloudflare Access (RS256) · browserAccess.ts", Slot: "sign.software", CurrentAlg: "RS256",
+			Readiness: inventory.ReadinessVendorLocked,
+			Metadata:  map[string]string{"kind": "code", "rotation": "vendor", "purpose": "Cloudflare Access JWT verification"},
 		},
 	}
 	text, path, count, err := BuildAgentPrompt(assets, prof, dir)
@@ -30,10 +36,16 @@ func TestBuildAgentPromptWritesBriefAndGroupsItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	if count != 2 {
-		t.Fatalf("expected 2 actions, got %d", count)
+		t.Fatalf("expected 2 actionable items (vendor-locked excluded), got %d", count)
 	}
 	if !strings.Contains(text, "## Keys to Rotate") || !strings.Contains(text, "/repo/a.ts:10") {
 		t.Fatalf("unexpected prompt text:\n%s", text)
+	}
+	if !strings.Contains(text, "skills/obex-migrate/SKILL.md") || !strings.Contains(text, "obex helper init") {
+		t.Fatalf("expected prompt to reference obex-migrate skill and helper init:\n%s", text)
+	}
+	if !strings.Contains(text, "## Vendor-Locked Protocols (Do Not Modify)") || !strings.Contains(text, "Cloudflare Access (RS256)") {
+		t.Fatalf("expected vendor-locked protocols section:\n%s", text)
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("expected brief file written at %s: %v", path, err)

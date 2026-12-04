@@ -10,6 +10,7 @@ enum RotationMode: String {
     case auto = "Auto"
     case guided = "Guided"
     case manual = "Manual"
+    case vendor = "Vendor"
 }
 
 enum GroupBy: String, CaseIterable {
@@ -93,6 +94,9 @@ struct InventoryItem: Identifiable {
 
     func subtitle() -> String {
         let cur = ObexTheme.formatAlg(currentAlg)
+        if rotation == .vendor {
+            return "\(whereLabel()) · \(cur) · vendor protocol"
+        }
         let algPart = targetAlg.map { "\(cur) → \(ObexTheme.formatAlg($0))" } ?? cur
         switch kind {
         case .code: return "\(whereLabel()) · \(algPart) · edit code"
@@ -127,6 +131,7 @@ enum InventoryParser {
             switch (meta["rotation"] ?? "").lowercased() {
             case "auto": rotation = .auto
             case "guided": rotation = .guided
+            case "vendor": rotation = .vendor
             default: rotation = .manual
             }
 

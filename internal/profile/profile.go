@@ -41,6 +41,7 @@ func BuiltinProfiles() map[string]CryptoProfile {
 			Banned:      []string{"rsa*", "rs256", "rs384", "rs512", "ps256", "aes-128-*", "*-cbc", "fernet", "sha1", "md5", "ssh-rsa", "rsa-sha2-*"},
 			Slots: map[string]SlotPolicy{
 				"kex":           {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768", "sntrup761x25519-sha512"}},
+				"kex.tls":       {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768", "secp256r1mlkem768", "secp384r1mlkem1024"}},
 				"sign.software": {Preferred: []string{"EdDSA"}, Allowed: []string{"EdDSA", "ES256", "HS256", "ML-DSA-65"}},
 				"sign.hardware": {Preferred: []string{"ES256"}, Allowed: []string{"ES256", "EdDSA"}},
 				"sign.tls":      {Preferred: []string{"ECDSA-P256"}, Allowed: []string{"ECDSA-P256", "ECDSA-P384"}},
@@ -58,6 +59,7 @@ func BuiltinProfiles() map[string]CryptoProfile {
 			Banned:      []string{"rsa*", "rs256", "rs384", "rs512", "ps256", "ssh-rsa", "rsa-sha2-*"},
 			Slots: map[string]SlotPolicy{
 				"kex":           {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768", "x25519"}},
+				"kex.tls":       {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768", "secp256r1mlkem768", "secp384r1mlkem1024", "x25519"}},
 				"sign.software": {Preferred: []string{"EdDSA"}, Allowed: []string{"EdDSA", "ES256", "HS256"}},
 				"sign.hardware": {Preferred: []string{"ES256"}, Allowed: []string{"ES256", "EdDSA"}},
 				"sign.tls":      {Preferred: []string{"ECDSA-P256"}, Allowed: []string{"ECDSA-P256", "ECDSA-P384"}},
@@ -75,6 +77,7 @@ func BuiltinProfiles() map[string]CryptoProfile {
 			Banned:      pqcEvictBanned(),
 			Slots: map[string]SlotPolicy{
 				"kex":           {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768", "mlkem768x25519-sha256", "sntrup761x25519-sha512"}},
+				"kex.tls":       {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768", "secp256r1mlkem768", "secp384r1mlkem1024"}},
 				"sign.software": {Preferred: []string{"ML-DSA-65"}, Allowed: []string{"ML-DSA-65", "HS256"}},
 				"sign.hardware": {Preferred: []string{"ML-DSA-65"}, Allowed: []string{"ML-DSA-65", "HS256"}},
 				"sign.tls":      {Preferred: []string{"ML-DSA-65"}, Allowed: []string{"ML-DSA-65"}},
@@ -92,6 +95,7 @@ func BuiltinProfiles() map[string]CryptoProfile {
 			Banned:      pqcEvictBanned(),
 			Slots: map[string]SlotPolicy{
 				"kex":           {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768"}},
+				"kex.tls":       {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768", "secp256r1mlkem768", "secp384r1mlkem1024"}},
 				"sign.software": {Preferred: []string{"HS256"}, Allowed: []string{"HS256", "ML-DSA-65"}},
 				"sign.hardware": {Preferred: []string{"ML-DSA-65"}, Allowed: []string{"ML-DSA-65", "HS256"}},
 				"sign.tls":      {Preferred: []string{"ML-DSA-65"}, Allowed: []string{"ML-DSA-65"}},
@@ -162,8 +166,20 @@ func (p CryptoProfile) IsBanned(alg string) bool {
 	return false
 }
 
+func (p CryptoProfile) lookupSlot(slot string) (SlotPolicy, bool) {
+	if sp, ok := p.Slots[slot]; ok {
+		return sp, true
+	}
+	if dot := strings.IndexByte(slot, '.'); dot > 0 {
+		if sp, ok := p.Slots[slot[:dot]]; ok {
+			return sp, true
+		}
+	}
+	return SlotPolicy{}, false
+}
+
 func (p CryptoProfile) TargetForSlot(slot string) (string, bool) {
-	sp, ok := p.Slots[slot]
+	sp, ok := p.lookupSlot(slot)
 	if !ok || len(sp.Preferred) == 0 {
 		return "", false
 	}
@@ -174,7 +190,7 @@ func (p CryptoProfile) IsCompliant(slot, alg string) bool {
 	if p.IsBanned(alg) {
 		return false
 	}
-	sp, ok := p.Slots[slot]
+	sp, ok := p.lookupSlot(slot)
 	if !ok {
 		return true
 	}

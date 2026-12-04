@@ -27,10 +27,17 @@ func BuildAgentPrompt(assets []inventory.Asset, prof profile.CryptoProfile, stat
 			keys = append(keys, act)
 		}
 	}
+	var vendorCode []inventory.Asset
+	for _, a := range assets {
+		if a.Readiness == inventory.ReadinessVendorLocked && a.Metadata["kind"] == "code" {
+			vendorCode = append(vendorCode, a)
+		}
+	}
 
 	sort.Slice(keys, func(i, j int) bool { return keys[i].Asset.Name < keys[j].Asset.Name })
 	sort.Slice(code, func(i, j int) bool { return code[i].Asset.Name < code[j].Asset.Name })
 	sort.Slice(settings, func(i, j int) bool { return settings[i].Asset.Name < settings[j].Asset.Name })
+	sort.Slice(vendorCode, func(i, j int) bool { return vendorCode[i].Name < vendorCode[j].Name })
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Obex Crypto Migration Brief (%s)\n\n", prof.Name)
@@ -57,7 +64,8 @@ func BuildAgentPrompt(assets []inventory.Asset, prof profile.CryptoProfile, stat
 	}
 
 	if len(code) > 0 {
-		b.WriteString("## Source Code Patterns to Refactor\n")
+		b.WriteString("## First-Party Source Code to Migrate (Use Single Obex Helper)\n")
+		b.WriteString("Follow `skills/obex-migrate/SKILL.md`: run `obex helper init --lang <ts|go|py> --dir <src>` to generate one fixed-format crypto helper backed by `OBEX_KEYRING_JSON` / `*.obex-keyring.json`, route all first-party signing/encryption calls through it, keep legacy verification during token TTL / DB re-encryption, and run the repo test suite.\n\n")
 		for _, act := range code {
 			a := act.Asset
 			fmt.Fprintf(&b, "- **%s** (`%s` → `%s`)\n", a.Name, a.CurrentAlg, act.TargetAlg)
@@ -74,6 +82,15 @@ func BuildAgentPrompt(assets []inventory.Asset, prof profile.CryptoProfile, stat
 					fmt.Fprintf(&b, "  - `%s`\n", f)
 				}
 			}
+		}
+		b.WriteString("\n")
+	}
+
+	if len(vendorCode) > 0 {
+		b.WriteString("## Vendor-Locked Protocols (Do Not Modify)\n")
+		b.WriteString("External vendors dictate these algorithms. Swapping them locally breaks third-party APIs or sign-in.\n")
+		for _, a := range vendorCode {
+			fmt.Fprintf(&b, "- **%s** (`%s`) — %s\n", a.Name, a.CurrentAlg, a.Metadata["purpose"])
 		}
 		b.WriteString("\n")
 	}
