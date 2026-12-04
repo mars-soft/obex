@@ -140,6 +140,6 @@ class ObexStream(
             msg.contains("unknown device", ignoreCase = true) ||
             msg.contains("MAC verification failed", ignoreCase = true) ||
             msg.contains("MAC key missing", ignoreCase = true) ||
-            msg.contains("PQ device auth required", ignoreCase = true)
+            msg.contains("HS256 device auth required", ignoreCase = true)
     }
 }

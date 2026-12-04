@@ -56,6 +56,7 @@ func SignServerResponse(dev EnrolledDevice, status int, action, nonce, nextNonce
 	if err != nil {
 		return ""
 	}
+	defer clear(macKey)
 	sum := sha256.Sum256(respBody)
 	mac := hmac.New(sha256.New, macKey)
 	mac.Write([]byte("s2c-resp:" + strconv.Itoa(status) + ":" + action + ":" + nonce + ":" + nextNonce + ":" + hex.EncodeToString(sum[:]) + ":" + tlsEkmHex))
@@ -67,6 +68,7 @@ func SignStreamAck(dev EnrolledDevice, nonce, tlsEkmHex string) string {
 	if err != nil {
 		return ""
 	}
+	defer clear(macKey)
 	mac := hmac.New(sha256.New, macKey)
 	mac.Write([]byte("s2c-stream:" + nonce + ":" + tlsEkmHex))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
@@ -77,6 +79,7 @@ func verifyDeviceMAC(dev EnrolledDevice, msg []byte, macB64 string) error {
 	if err != nil {
 		return err
 	}
+	defer clear(macKey)
 	got, err := base64.RawURLEncoding.DecodeString(macB64)
 	if err != nil || len(got) != sha256.Size {
 		return errors.New("obex: invalid device HMAC")
@@ -138,10 +141,13 @@ func (s *Server) handlePairComplete(w http.ResponseWriter, r *http.Request) {
 		DeviceID   string `json:"deviceId"`
 		Name       string `json:"name"`
 		Alg        string `json:"alg"`
-		PublicPEM  string `json:"publicPem"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if req.Token != "" {
+		writeErr(w, http.StatusUnauthorized, "obex: raw pairing token rejected; use tokenId and tokenProof")
 		return
 	}
 	tlsEkmHex, err := ExportTLSChannelBinding(r.TLS)
@@ -149,7 +155,7 @@ func (s *Server) handlePairComplete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "tls channel binding failed")
 		return
 	}
-	dev, err := s.auth.CompletePairingWithProof(req.Token, req.TokenID, req.TokenProof, req.DeviceID, req.Name, req.Alg, req.PublicPEM, tlsEkmHex)
+	dev, err := s.auth.CompletePairingWithProof(req.TokenID, req.TokenProof, req.DeviceID, req.Name, req.Alg, tlsEkmHex)
 	if err != nil {
 		writeErr(w, http.StatusUnauthorized, err.Error())
 		return
@@ -170,6 +176,7 @@ func (s *Server) handlePairComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	if key, err := dev.macKeyBytes(); err == nil {
 		w.Header().Set("X-Obex-Server-Mac", ComputePairingAckMAC(key, dev.ID, nextNonce, tlsEkmHex))
+		clear(key)
 	}
 	writeJSON(w, http.StatusOK, dev.Redacted())
 }

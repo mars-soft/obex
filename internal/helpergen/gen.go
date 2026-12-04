@@ -59,7 +59,7 @@ func Generate(opts Options) (Result, error) {
 	}
 	alg := strings.TrimSpace(opts.Alg)
 	if alg == "" {
-		alg = keyring.AlgEdDSA
+		alg = keyring.AlgHS256
 	}
 
 	if _, err := normalizeRetirePolicy(opts.RetirePolicy); err != nil {
@@ -189,12 +189,10 @@ func buildStarterKeyring(lang, alg, rawPolicy string, ttl time.Duration) ([]byte
 		raw, err := json.MarshalIndent(kr, "", "  ")
 		return append(raw, '\n'), canonAEAD, pol, graceSecs, err
 	}
-	canonAlg := keyring.AlgEdDSA
+	canonAlg := keyring.AlgHS256
 	switch norm {
 	case "eddsa", "ed25519":
 		canonAlg = keyring.AlgEdDSA
-	case "es256", "ecdsa":
-		canonAlg = keyring.AlgES256
 	case "es384":
 		canonAlg = keyring.AlgES384
 	case "hs256", "hmac":
@@ -204,9 +202,9 @@ func buildStarterKeyring(lang, alg, rawPolicy string, ttl time.Duration) ([]byte
 	case "hs512":
 		canonAlg = keyring.AlgHS512
 	case "ml-dsa-65", "mldsa65", "ml-dsa-87", "mldsa87", "xchacha20-poly1305":
-		return nil, "", "", 0, fmt.Errorf("obex: --alg %s requires github.com/mars-soft/obex/pkg/keyring (standalone %s helper supports EdDSA, ES256, ES384, HS256, HS384, HS512, aes-256-gcm)", alg, lang)
+		return nil, "", "", 0, fmt.Errorf("obex: --alg %s requires github.com/mars-soft/obex/pkg/keyring (standalone %s helper supports HS256, HS384, HS512, EdDSA, ES384, aes-256-gcm)", alg, lang)
 	default:
-		return nil, "", "", 0, fmt.Errorf("obex: unsupported --alg %q (use EdDSA, ES256, ES384, HS256, HS384, HS512, aes-256-gcm, or chacha20-poly1305)", alg)
+		return nil, "", "", 0, fmt.Errorf("obex: unsupported --alg %q (use HS256, HS384, HS512, EdDSA, ES384, aes-256-gcm, or chacha20-poly1305)", alg)
 	}
 	entry, err := keyring.GenerateSigningKey(canonAlg)
 	if err != nil {
@@ -216,7 +214,7 @@ func buildStarterKeyring(lang, alg, rawPolicy string, ttl time.Duration) ([]byte
 	graceSecs := int64(grace.Seconds())
 	kr := keyring.SigningKeyring{
 		Active:       kid,
-		AllowedAlgs:  []string{keyring.AlgEdDSA, keyring.AlgES256, keyring.AlgES384, keyring.AlgHS256, keyring.AlgHS384, keyring.AlgHS512},
+		AllowedAlgs:  []string{keyring.AlgHS256, keyring.AlgHS384, keyring.AlgHS512, keyring.AlgEdDSA, keyring.AlgES384},
 		RetirePolicy: pol,
 		GraceSeconds: graceSecs,
 		Keys:         map[string]keyring.SigningKeyEntry{kid: entry},

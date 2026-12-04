@@ -1,13 +1,8 @@
 package obexcore
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -213,11 +208,11 @@ func TestPinnedNodePairCompleteNoRawTokenAndEKMBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	pubDER, _ := x509.MarshalPKIXPublicKey(&priv.PublicKey)
-	pubPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
+	if _, err := PinnedNodePairComplete(ts.URL+"/api/v1/pair/complete", pinned.SPKIPinHex, token, "dev-legacy", "Pixel", "ES256+HS256", "", 5000); err == nil {
+		t.Fatal("expected legacy ES256+HS256 pairing to be rejected")
+	}
 
-	rawResp, err := PinnedNodePairComplete(ts.URL+"/api/v1/pair/complete", pinned.SPKIPinHex, token, "dev-pair-1", "Pixel", "ES256+HS256", pubPEM, 5000)
+	rawResp, err := PinnedNodePairComplete(ts.URL+"/api/v1/pair/complete", pinned.SPKIPinHex, token, "dev-pair-1", "Pixel", "HS256", "", 5000)
 	if err != nil {
 		t.Fatalf("PinnedNodePairComplete failed: %v", err)
 	}

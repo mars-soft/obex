@@ -352,8 +352,19 @@ func gpgAlgoName(code, bits string) string {
 	switch code {
 	case "1", "2", "3":
 		return "rsa-" + bits
+	case "17":
+		return "dsa-" + bits
 	case "19":
-		return "ecdsa-" + bits
+		switch bits {
+		case "256":
+			return "ecdsa-p256"
+		case "384":
+			return "ecdsa-p384"
+		case "521":
+			return "ecdsa-p521"
+		default:
+			return "ecdsa-" + bits
+		}
 	case "22":
 		return "EdDSA"
 	default:

@@ -2,20 +2,24 @@ import Foundation
 import Obexcore
 
 struct PairedNode: Codable {
+    static let currentAuthVersion = 2
+
     let host: String
     let spkiPinHex: String
     let deviceId: String
-    let pqAuth: Bool
+    let authVersion: Int
+
+    var isCurrentAuthVersion: Bool { authVersion >= Self.currentAuthVersion }
 
     enum CodingKeys: String, CodingKey {
-        case host, spkiPinHex, deviceId, pqAuth
+        case host, spkiPinHex, deviceId, authVersion
     }
 
-    init(host: String, spkiPinHex: String, deviceId: String, pqAuth: Bool = false) {
+    init(host: String, spkiPinHex: String, deviceId: String, authVersion: Int = PairedNode.currentAuthVersion) {
         self.host = host
         self.spkiPinHex = spkiPinHex
         self.deviceId = deviceId
-        self.pqAuth = pqAuth
+        self.authVersion = authVersion
     }
 
     init(from decoder: Decoder) throws {
@@ -23,7 +27,7 @@ struct PairedNode: Codable {
         self.host = try c.decode(String.self, forKey: .host)
         self.spkiPinHex = try c.decode(String.self, forKey: .spkiPinHex)
         self.deviceId = try c.decode(String.self, forKey: .deviceId)
-        self.pqAuth = try c.decodeIfPresent(Bool.self, forKey: .pqAuth) ?? false
+        self.authVersion = try c.decodeIfPresent(Int.self, forKey: .authVersion) ?? 1
     }
 
     static func stableDeviceId() -> String {
@@ -34,8 +38,12 @@ struct PairedNode: Codable {
     }
 
     static func load() -> PairedNode? {
-        guard let data = UserDefaults.standard.data(forKey: "obex_paired_node") else { return nil }
-        return try? JSONDecoder().decode(PairedNode.self, from: data)
+        guard let data = UserDefaults.standard.data(forKey: "obex_paired_node"),
+              let decoded = try? JSONDecoder().decode(PairedNode.self, from: data),
+              decoded.isCurrentAuthVersion else {
+            return nil
+        }
+        return decoded
     }
 
     func save() {
@@ -46,7 +54,7 @@ struct PairedNode: Codable {
 
     static func clear() {
         UserDefaults.standard.removeObject(forKey: "obex_paired_node")
-        SecureEnclaveSigner().clearDeviceMacKey()
+        DeviceAuthKeychain().clearDeviceMacKey()
     }
 }
 
@@ -103,7 +111,7 @@ struct PairingInvite {
 actor NonceBox {
     private var next: String?
     func set(_ value: String?) {
-        if SecureEnclaveSigner.isValidNonce(value) { next = value }
+        if DeviceAuthKeychain.isValidNonce(value) { next = value }
     }
     func take() -> String? {
         defer { next = nil }
@@ -114,16 +122,14 @@ actor NonceBox {
 final class ObexClient {
     private let host: String
     private let spkiPinHex: String
-    private let pqAuth: Bool
-    private let signer = SecureEnclaveSigner()
+    private let authStore = DeviceAuthKeychain()
     private let nonceBox = NonceBox()
     private let streamLock = NSLock()
     private var currentStreamState: StreamAttemptState?
 
-    init(host: String, spkiPinHex: String, pqAuth: Bool = false) {
+    init(host: String, spkiPinHex: String) {
         self.host = host
         self.spkiPinHex = spkiPinHex.lowercased()
-        self.pqAuth = pqAuth
     }
 
     func close() {
@@ -135,8 +141,8 @@ final class ObexClient {
     }
 
     func completePairing(token: String, deviceId: String, deviceName: String) async throws -> [String: Any] {
-        let pubPem = try signer.ensurePublicKeyPEM()
-        let macKey = SecureEnclaveSigner.deriveDeviceMacKey(token: token, deviceId: deviceId)
+        var macKey = DeviceAuthKeychain.deriveDeviceMacKey(token: token, deviceId: deviceId)
+        defer { macKey.resetBytes(in: 0..<macKey.count) }
         let fullURL = "https://\(host)/api/v1/pair/complete"
         let pin = spkiPinHex
         let res: PinnedNodeHTTPResponse = try await withCheckedThrowingContinuation { cont in
@@ -148,8 +154,8 @@ final class ObexClient {
                         token: token,
                         deviceId: deviceId,
                         name: deviceName,
-                        alg: "ES256+HS256",
-                        publicPem: pubPem,
+                        alg: "HS256",
+                        publicPem: "",
                         timeoutMs: 15_000
                     )
                     cont.resume(returning: r)
@@ -159,7 +165,7 @@ final class ObexClient {
             }
         }
         try checkHTTPStatus(res)
-        guard SecureEnclaveSigner.verifyPairAck(
+        guard DeviceAuthKeychain.verifyPairAck(
             macKey: macKey,
             deviceId: deviceId,
             nextNonce: res.nextNonce,
@@ -169,7 +175,7 @@ final class ObexClient {
             throw NSError(domain: "obex", code: 7, userInfo: [NSLocalizedDescriptionKey: "Server pairing MAC verification failed"])
         }
         await nonceBox.set(res.nextNonce)
-        try signer.saveDeviceMacKey(macKey, deviceId: deviceId)
+        try authStore.saveDeviceMacKey(macKey, deviceId: deviceId)
         return parseJSONObject(res.body)
     }
 
@@ -236,18 +242,14 @@ final class ObexClient {
             do {
                 let macKey = try requireMacKey(deviceId: deviceId)
                 let nonce = try await fetchNonce()
-                let sig = try signer.signCommand(action: "stream", nonce: nonce, body: Data())
-                var headers: [String: String] = [
+                let headers: [String: String] = [
                     "Accept": "text/event-stream",
                     "Cache-Control": "no-cache",
                     "Last-Event-ID": lastID,
                     "X-Obex-Device": deviceId,
                     "X-Obex-Nonce": nonce,
-                    "X-Obex-Signature": sig,
+                    "X-Obex-Mac": DeviceAuthKeychain.macCommand(macKey: macKey, action: "stream", nonce: nonce, body: Data()),
                 ]
-                if let macKey {
-                    headers["X-Obex-Mac"] = SecureEnclaveSigner.macCommand(macKey: macKey, action: "stream", nonce: nonce, body: Data())
-                }
 
                 let (fatal, errMsg): (Bool, String) = await withTaskCancellationHandler {
                     await withCheckedContinuation { cont in
@@ -258,7 +260,7 @@ final class ObexClient {
                                 spkiPinHex: spkiPinHex,
                                 headers: headers,
                                 onConnected: { serverMac, tlsEkm in
-                                    if let macKey, !SecureEnclaveSigner.verifyStreamAck(macKey: macKey, nonce: nonce, tlsEkm: tlsEkm, actualB64: serverMac) {
+                                    if !DeviceAuthKeychain.verifyStreamAck(macKey: macKey, nonce: nonce, tlsEkm: tlsEkm, actualB64: serverMac) {
                                         attempt.markRejected()
                                         attempt.closeAndFinish(fatal: true, message: "Server stream MAC verification failed — re-pair node")
                                         return false
@@ -322,9 +324,8 @@ final class ObexClient {
         }
     }
 
-    private func requireMacKey(deviceId: String) throws -> Data? {
-        let key = signer.loadDeviceMacKey(deviceId: deviceId)
-        if pqAuth && key == nil {
+    private func requireMacKey(deviceId: String) throws -> Data {
+        guard let key = authStore.loadDeviceMacKey(deviceId: deviceId) else {
             throw NSError(domain: "obex", code: 9, userInfo: [NSLocalizedDescriptionKey: "Device MAC key missing — re-pair node"])
         }
         return key
@@ -338,22 +339,19 @@ final class ObexClient {
         deviceId: String,
         timeoutMs: Int
     ) async throws -> [String: Any] {
-        let macKey = try requireMacKey(deviceId: deviceId)
+        var macKey = try requireMacKey(deviceId: deviceId)
+        defer { macKey.resetBytes(in: 0..<macKey.count) }
         let bodyData = body.map { Data($0.utf8) } ?? Data()
 
-        func execute(nonce: String) async throws -> [String: Any] {
-            let sig = try signer.signCommand(action: action, nonce: nonce, body: bodyData)
-            var headers: [String: String] = [
+        func execute(nonce: String, key: Data) async throws -> [String: Any] {
+            let headers: [String: String] = [
                 "X-Obex-Device": deviceId,
                 "X-Obex-Nonce": nonce,
-                "X-Obex-Signature": sig,
+                "X-Obex-Mac": DeviceAuthKeychain.macCommand(macKey: key, action: action, nonce: nonce, body: bodyData),
             ]
-            if let macKey {
-                headers["X-Obex-Mac"] = SecureEnclaveSigner.macCommand(macKey: macKey, action: action, nonce: nonce, body: bodyData)
-            }
             let res = try await rawRequest(method: method, path: path, body: body, headers: headers, timeoutMs: timeoutMs)
-            if let macKey, !SecureEnclaveSigner.verifyServerMac(
-                macKey: macKey,
+            if !DeviceAuthKeychain.verifyServerMac(
+                macKey: key,
                 status: res.status,
                 action: action,
                 nonce: nonce,
@@ -369,10 +367,10 @@ final class ObexClient {
         }
 
         do {
-            return try await execute(nonce: try await takeOrFetchNonce())
+            return try await execute(nonce: try await takeOrFetchNonce(), key: macKey)
         } catch {
             if error.localizedDescription.lowercased().contains("nonce") {
-                return try await execute(nonce: try await fetchNonce())
+                return try await execute(nonce: try await fetchNonce(), key: macKey)
             }
             throw error
         }
@@ -386,7 +384,7 @@ final class ObexClient {
     private func fetchNonce() async throws -> String {
         let res = try await rawRequest(method: "POST", path: "/api/v1/auth/challenge", body: "", headers: [:])
         let obj = parseJSONObject(res.body)
-        guard let nonce = obj["nonce"] as? String, SecureEnclaveSigner.isValidNonce(nonce) else {
+        guard let nonce = obj["nonce"] as? String, DeviceAuthKeychain.isValidNonce(nonce) else {
             throw NSError(domain: "obex", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid challenge nonce"])
         }
         return nonce
@@ -456,6 +454,6 @@ final class ObexClient {
             m.contains("unknown device") ||
             m.contains("mac verification failed") ||
             m.contains("mac key missing") ||
-            m.contains("pq device auth required")
+            m.contains("hs256 device auth required")
     }
 }

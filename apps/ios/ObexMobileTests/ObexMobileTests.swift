@@ -68,10 +68,10 @@ final class ObexMobileTests: XCTestCase {
             ],
             "plan": [
                 "byAsset": [
-                    "kr-1": ["targetAlg": "EdDSA", "automated": true],
+                    "kr-1": ["targetAlg": "HS256", "automated": true],
                 ],
                 "targetAlgs": [
-                    "kr-1": ["EdDSA", "ES256", "ES384", "ML-DSA-65", "ML-DSA-87"],
+                    "kr-1": ["HS256", "EdDSA", "ES384", "ML-DSA-65", "ML-DSA-87"],
                     "kr-2": ["aes-256-gcm", "chacha20-poly1305", "xchacha20-poly1305"],
                 ],
             ],
@@ -80,8 +80,8 @@ final class ObexMobileTests: XCTestCase {
         XCTAssertEqual(items.count, 2)
         XCTAssertTrue(items[0].needsAction)
         XCTAssertTrue(items[0].canAutoRotate)
-        XCTAssertEqual(items[0].targetAlg, "EdDSA")
-        XCTAssertEqual(items[0].targetAlgs, ["EdDSA", "ES256", "ES384", "ML-DSA-65", "ML-DSA-87"])
+        XCTAssertEqual(items[0].targetAlg, "HS256")
+        XCTAssertEqual(items[0].targetAlgs, ["HS256", "EdDSA", "ES384", "ML-DSA-65", "ML-DSA-87"])
         XCTAssertEqual(items[0].retirePolicy, "ttl")
         XCTAssertEqual(items[0].graceSeconds, 3600)
         XCTAssertFalse(items[1].needsAction)
@@ -94,57 +94,63 @@ final class ObexMobileTests: XCTestCase {
     }
 
     func testDeviceMacDerivationAndVerificationMatchesGoVectors() throws {
-        let macKey = SecureEnclaveSigner.deriveDeviceMacKey(token: "test-token-256", deviceId: "dev-1")
+        let macKey = DeviceAuthKeychain.deriveDeviceMacKey(token: "test-token-256", deviceId: "dev-1")
         XCTAssertEqual(macKey.count, 32)
         XCTAssertEqual(
-            SecureEnclaveSigner.base64URLEncode(macKey),
+            DeviceAuthKeychain.base64URLEncode(macKey),
             "x6FqXJSuiRtRhKdAaCUAGfT0wdGLWHwcbuCqlxtuyRk"
         )
         let ekm = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         let nonce = "nonce-1234567890abcdef"
         let nextNonce = "next-1234567890abcdef"
-        let pubPem = "-----BEGIN PUBLIC KEY-----\nTEST\n-----END PUBLIC KEY-----\n"
         let body = Data("{\"profile\":\"pqc-evict-2026\"}".utf8)
         XCTAssertEqual(
-            SecureEnclaveSigner.computePairProof(macKey: macKey, deviceId: "dev-1", alg: "ES256+HS256", publicPem: pubPem, tlsEkm: ekm),
-            "9fRPTEzOxi3AUm1JCj5alK0maede2z1Ci8krT1GBbqs"
+            DeviceAuthKeychain.computePairProof(macKey: macKey, deviceId: "dev-1", alg: "HS256", publicPem: "", tlsEkm: ekm),
+            "tXq7RCtZwBPjOiA-OrVUtD5TXn8mmwUtrzKrVxJqaKY"
         )
         XCTAssertEqual(
-            SecureEnclaveSigner.macCommand(macKey: macKey, action: "profile_select", nonce: nonce, body: body),
+            DeviceAuthKeychain.macCommand(macKey: macKey, action: "profile_select", nonce: nonce, body: body),
             "GDCqrl6FiG9jXZ6fUzvnku1L51RIngSPzm7WpajWEvw"
         )
-        XCTAssertTrue(SecureEnclaveSigner.verifyPairAck(macKey: macKey, deviceId: "dev-1", nextNonce: nextNonce, tlsEkm: ekm, actualB64: "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
-        XCTAssertFalse(SecureEnclaveSigner.verifyPairAck(macKey: macKey, deviceId: "dev-2", nextNonce: nextNonce, tlsEkm: ekm, actualB64: "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
-        XCTAssertFalse(SecureEnclaveSigner.verifyPairAck(macKey: macKey, deviceId: "dev-1", nextNonce: "tampered-nonce-1234", tlsEkm: ekm, actualB64: "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
-        XCTAssertTrue(SecureEnclaveSigner.verifyStreamAck(macKey: macKey, nonce: nonce, tlsEkm: ekm, actualB64: "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU"))
-        XCTAssertFalse(SecureEnclaveSigner.verifyStreamAck(macKey: macKey, nonce: "nonce-2234567890abcdef", tlsEkm: ekm, actualB64: "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU"))
-        XCTAssertFalse(SecureEnclaveSigner.verifyStreamAck(macKey: macKey, nonce: nonce, tlsEkm: ekm, actualB64: SecureEnclaveSigner.macCommand(macKey: macKey, action: "stream", nonce: nonce, body: Data())))
+        XCTAssertTrue(DeviceAuthKeychain.verifyPairAck(macKey: macKey, deviceId: "dev-1", nextNonce: nextNonce, tlsEkm: ekm, actualB64: "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
+        XCTAssertFalse(DeviceAuthKeychain.verifyPairAck(macKey: macKey, deviceId: "dev-2", nextNonce: nextNonce, tlsEkm: ekm, actualB64: "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
+        XCTAssertFalse(DeviceAuthKeychain.verifyPairAck(macKey: macKey, deviceId: "dev-1", nextNonce: "tampered-nonce-1234", tlsEkm: ekm, actualB64: "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
+        XCTAssertTrue(DeviceAuthKeychain.verifyStreamAck(macKey: macKey, nonce: nonce, tlsEkm: ekm, actualB64: "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU"))
+        XCTAssertFalse(DeviceAuthKeychain.verifyStreamAck(macKey: macKey, nonce: "nonce-2234567890abcdef", tlsEkm: ekm, actualB64: "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU"))
+        XCTAssertFalse(DeviceAuthKeychain.verifyStreamAck(macKey: macKey, nonce: nonce, tlsEkm: ekm, actualB64: DeviceAuthKeychain.macCommand(macKey: macKey, action: "stream", nonce: nonce, body: Data())))
         let resp = Data("{\"ok\":true}".utf8)
-        XCTAssertTrue(SecureEnclaveSigner.verifyServerMac(macKey: macKey, status: 200, action: "profile_select", nonce: nonce, nextNonce: nextNonce, body: resp, tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
-        XCTAssertFalse(SecureEnclaveSigner.verifyServerMac(macKey: macKey, status: 201, action: "profile_select", nonce: nonce, nextNonce: nextNonce, body: resp, tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
-        XCTAssertFalse(SecureEnclaveSigner.verifyServerMac(macKey: macKey, status: 200, action: "profile_select", nonce: nonce, nextNonce: "tampered-next-1234", body: resp, tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
-        XCTAssertFalse(SecureEnclaveSigner.verifyServerMac(macKey: macKey, status: 200, action: "profile_select", nonce: nonce, nextNonce: nextNonce, body: Data("{\"ok\":false}".utf8), tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
+        XCTAssertTrue(DeviceAuthKeychain.verifyServerMac(macKey: macKey, status: 200, action: "profile_select", nonce: nonce, nextNonce: nextNonce, body: resp, tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
+        XCTAssertFalse(DeviceAuthKeychain.verifyServerMac(macKey: macKey, status: 201, action: "profile_select", nonce: nonce, nextNonce: nextNonce, body: resp, tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
+        XCTAssertFalse(DeviceAuthKeychain.verifyServerMac(macKey: macKey, status: 200, action: "profile_select", nonce: nonce, nextNonce: "tampered-next-1234", body: resp, tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
+        XCTAssertFalse(DeviceAuthKeychain.verifyServerMac(macKey: macKey, status: 200, action: "profile_select", nonce: nonce, nextNonce: nextNonce, body: Data("{\"ok\":false}".utf8), tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
         XCTAssertEqual(ObexTheme.profileDisplayName("pq-hybrid-2026"), "Normal")
         XCTAssertEqual(ObexTheme.profileDisplayName("rsa-evict-2026"), "Replace RSA")
         XCTAssertEqual(ObexTheme.profileDisplayName("pqc-evict-2026"), "Quantum-ready")
         XCTAssertEqual(ObexTheme.profileDisplayName("symmetric-lockdown"), "Emergency lockdown")
         XCTAssertTrue(InventoryParser.isRsaAlg("RS256"))
         XCTAssertTrue(InventoryParser.isPublicKeyAlg("ES256"))
+        XCTAssertTrue(InventoryParser.isPublicKeyAlg("ECDSA-P256"))
         XCTAssertTrue(InventoryParser.isPublicKeyAlg("age-x25519"))
         XCTAssertFalse(InventoryParser.isPublicKeyAlg("age-x25519-pq"))
+        XCTAssertFalse(InventoryParser.isPublicKeyAlg("x25519mlkem768"))
+        XCTAssertFalse(InventoryParser.isPublicKeyAlg("secp256r1mlkem768"))
         XCTAssertFalse(InventoryParser.isPublicKeyAlg("HS256"))
         XCTAssertEqual(ObexTheme.formatAlg("age-x25519"), "Age-X25519")
         XCTAssertEqual(ObexTheme.formatAlg("age-x25519-pq"), "Age-PQ")
+        XCTAssertEqual(ObexTheme.formatAlg("ECDSA-P256"), "ECDSA P-256")
+        XCTAssertEqual(ObexTheme.formatAlg("sha1"), "SHA-1")
 
-        XCTAssertTrue(SecureEnclaveSigner.isValidNonce("nonce-1234567890_ABCDEF"))
-        XCTAssertFalse(SecureEnclaveSigner.isValidNonce(nil))
-        XCTAssertFalse(SecureEnclaveSigner.isValidNonce("short-nonce"))
-        XCTAssertFalse(SecureEnclaveSigner.isValidNonce("bad:nonce-1234567890"))
-        XCTAssertFalse(SecureEnclaveSigner.isValidNonce(String(repeating: "a", count: 129)))
+        XCTAssertTrue(DeviceAuthKeychain.isValidNonce("nonce-1234567890_ABCDEF"))
+        XCTAssertFalse(DeviceAuthKeychain.isValidNonce(nil))
+        XCTAssertFalse(DeviceAuthKeychain.isValidNonce("short-nonce"))
+        XCTAssertFalse(DeviceAuthKeychain.isValidNonce("bad:nonce-1234567890"))
+        XCTAssertFalse(DeviceAuthKeychain.isValidNonce(String(repeating: "a", count: 129)))
 
         let legacyJSON = Data("{\"host\":\"127.0.0.1:9443\",\"spkiPinHex\":\"\(validPin)\",\"deviceId\":\"ios-old\"}".utf8)
         let decodedLegacy = try JSONDecoder().decode(PairedNode.self, from: legacyJSON)
-        XCTAssertFalse(decodedLegacy.pqAuth)
+        XCTAssertFalse(decodedLegacy.isCurrentAuthVersion)
+        let freshNode = PairedNode(host: "127.0.0.1:9443", spkiPinHex: validPin, deviceId: "ios-new")
+        XCTAssertTrue(freshNode.isCurrentAuthVersion)
     }
 
     func testStreamAttemptStateCloseBeforeContinuationDoesNotDeadlock() async {

@@ -47,9 +47,9 @@ func TargetAlgorithmsForAsset(a inventory.Asset) []string {
 			return []string{keyring.AlgAES256GCM, keyring.AlgChaCha20Poly1305, keyring.AlgXChaCha20Poly1305}
 		}
 		return []string{
-			keyring.AlgEdDSA, keyring.AlgES256, keyring.AlgES384,
 			keyring.AlgHS256, keyring.AlgHS384, keyring.AlgHS512,
 			keyring.AlgMLDSA65, keyring.AlgMLDSA87,
+			keyring.AlgEdDSA, keyring.AlgES384,
 		}
 	case "doppler":
 		if a.Slot == "aead" {
@@ -59,7 +59,7 @@ func TargetAlgorithmsForAsset(a inventory.Asset) []string {
 			return []string{keyring.AlgHS256}
 		}
 	case "host-ssh":
-		return []string{"ssh-ed25519", "ecdsa-sha2-nistp256"}
+		return []string{"ssh-ed25519", "ecdsa-sha2-nistp384"}
 	case "cloudflare":
 		if a.Slot == "kex.tls" {
 			return []string{"x25519mlkem768"}
@@ -86,8 +86,6 @@ func canonicalAlgAlias(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "ed25519", "eddsa":
 		return keyring.AlgEdDSA
-	case "ecdsa", "ecdsa-p256", "es256":
-		return keyring.AlgES256
 	case "ecdsa-p384", "es384":
 		return keyring.AlgES384
 	case "hmac", "hmac-256", "hs256":

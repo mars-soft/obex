@@ -14,11 +14,23 @@ func TestBuiltinProfilesResolveAndCompliance(t *testing.T) {
 	if !p.IsBanned("RS256") || !p.IsBanned("rsa-2048") || !p.IsBanned("aes-128-gcm") || !p.IsBanned("aes-256-cbc") {
 		t.Fatalf("expected legacy algorithms to be banned under pq-hybrid-2026")
 	}
-	if p.IsBanned("EdDSA") || p.IsBanned("aes-256-gcm") || p.IsBanned("") {
+	if !p.IsBanned("ECDSA-P256") || !p.IsBanned("ES256") || !p.IsBanned("ecdsa-sha2-nistp256") || !p.IsBanned("secp256r1") || !p.IsBanned("sha1") || !p.IsBanned("md5") {
+		t.Fatalf("expected P-256 and weak hashes to be banned under pq-hybrid-2026")
+	}
+	if p.IsBanned("HS256") || p.IsBanned("EdDSA") || p.IsBanned("ECDSA-P384") || p.IsBanned("aes-256-gcm") || p.IsBanned("") {
 		t.Fatalf("unexpected ban on compliant/empty alg")
 	}
-	if !p.IsCompliant("sign.software", "EdDSA") || p.IsCompliant("sign.software", "RS256") {
+	if !p.IsCompliant("sign.software", "HS256") || !p.IsCompliant("sign.software", "EdDSA") || p.IsCompliant("sign.software", "RS256") || p.IsCompliant("sign.software", "ES256") {
 		t.Fatalf("sign.software compliance mismatch")
+	}
+	if !p.IsCompliant("sign.tls", "ECDSA-P384") || p.IsCompliant("sign.tls", "ECDSA-P256") {
+		t.Fatalf("sign.tls compliance mismatch")
+	}
+	if !p.IsCompliant("sign.tls.ca", "ECDSA-P384") || p.IsCompliant("sign.tls.ca", "ECDSA-P256") {
+		t.Fatalf("sign.tls.ca compliance mismatch")
+	}
+	if !p.IsCompliant("hash", "sha-256") || p.IsCompliant("hash", "sha1") {
+		t.Fatalf("hash compliance mismatch")
 	}
 	if !p.IsCompliant("aead", "aes-256-gcm") || p.IsCompliant("aead", "aes-128-gcm") {
 		t.Fatalf("aead compliance mismatch")
@@ -29,6 +41,12 @@ func TestBuiltinProfilesResolveAndCompliance(t *testing.T) {
 	if tgt, ok := p.TargetForSlot("kex"); !ok || tgt != "x25519mlkem768" {
 		t.Fatalf("kex target got (%q, %v)", tgt, ok)
 	}
+	if tgt, ok := p.TargetForSlot("sign.software"); !ok || tgt != "HS256" {
+		t.Fatalf("sign.software target got (%q, %v)", tgt, ok)
+	}
+	if tgt, ok := p.TargetForSlot("sign.tls.ca"); !ok || tgt != "ECDSA-P384" {
+		t.Fatalf("sign.tls.ca target got (%q, %v)", tgt, ok)
+	}
 	if _, ok := p.TargetForSlot("missing-slot"); ok {
 		t.Fatalf("expected missing slot to return false")
 	}
@@ -37,8 +55,8 @@ func TestBuiltinProfilesResolveAndCompliance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve rsa-evict-2026: %v", err)
 	}
-	if !rsaEvict.IsBanned("ssh-rsa") || !rsaEvict.IsCompliant("sign.ssh", "ssh-ed25519") {
-		t.Fatalf("rsa-evict-2026 SSH policy mismatch")
+	if !rsaEvict.IsBanned("ssh-rsa") || !rsaEvict.IsCompliant("sign.ssh", "ssh-ed25519") || rsaEvict.IsCompliant("sign.tls", "ECDSA-P256") {
+		t.Fatalf("rsa-evict-2026 policy mismatch")
 	}
 
 	lockdown, err := Resolve("symmetric-lockdown")
@@ -91,6 +109,9 @@ func TestPQCEvict2026AndHardenedLockdown(t *testing.T) {
 		}
 		if !prof.IsCompliant("aead", "aes-256-gcm") || !prof.IsCompliant("kex", "x25519mlkem768") {
 			t.Fatalf("%s aead/kex compliance mismatch", prof.Name)
+		}
+		if !prof.IsCompliant("kex.tls", "secp384r1mlkem1024") || !prof.IsCompliant("kex.tls", "secp256r1mlkem768") {
+			t.Fatalf("%s must allow hybrid PQ TLS KEX curves", prof.Name)
 		}
 	}
 

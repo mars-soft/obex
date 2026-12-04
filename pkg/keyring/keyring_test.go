@@ -2,7 +2,12 @@ package keyring
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"testing"
 	"time"
 )
@@ -65,14 +70,17 @@ func TestSigningAlgorithmHotSwap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	es, err := GenerateSigningKey(AlgES256)
+	es, err := GenerateSigningKey(AlgES384)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := GenerateSigningKey("ES256"); err == nil {
+		t.Fatal("expected ES256 key generation to be rejected")
 	}
 
 	kr := &SigningKeyring{
 		Active:      "s1",
-		AllowedAlgs: []string{AlgHS256, AlgEdDSA, AlgES256},
+		AllowedAlgs: []string{AlgHS256, AlgEdDSA, AlgES384},
 		Keys:        map[string]SigningKeyEntry{"s1": hs},
 	}
 	tokHS, err := kr.Sign([]byte(`{"sub":"u1"}`))
@@ -108,7 +116,7 @@ func TestSigningAlgorithmHotSwap(t *testing.T) {
 	}{
 		{tokHS, AlgHS256},
 		{tokEd, AlgEdDSA},
-		{tokES, AlgES256},
+		{tokES, AlgES384},
 	} {
 		_, _, alg, err := kr.Verify(tc.tok)
 		if err != nil || alg != tc.wantAlg {
@@ -116,14 +124,14 @@ func TestSigningAlgorithmHotSwap(t *testing.T) {
 		}
 	}
 
-	kr.AllowedAlgs = []string{AlgEdDSA, AlgES256}
-	if _, _, _, err := kr.Verify(tokHS); err == nil {
-		t.Fatal("expected banned HS256 token to be rejected")
+	kr.AllowedAlgs = []string{AlgHS256}
+	if _, _, _, err := kr.Verify(tokES); err == nil {
+		t.Fatal("expected banned ES384 token to be rejected")
 	}
 }
 
 func TestExpandedSigningAndAEADAlgorithms(t *testing.T) {
-	for _, alg := range []string{AlgEdDSA, AlgES256, AlgES384, AlgHS256, AlgHS384, AlgHS512, AlgMLDSA65, AlgMLDSA87} {
+	for _, alg := range []string{AlgEdDSA, AlgES384, AlgHS256, AlgHS384, AlgHS512, AlgMLDSA65, AlgMLDSA87} {
 		entry, err := GenerateSigningKey(alg)
 		if err != nil {
 			t.Fatalf("GenerateSigningKey(%s): %v", alg, err)
@@ -208,23 +216,17 @@ func TestRetirePolicyValidationOverflowAndChronology(t *testing.T) {
 }
 
 func TestECDSACurveMismatchRejectedWithoutPanic(t *testing.T) {
-	p384, err := GenerateSigningKey(AlgES384)
+	p256Priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p256, err := GenerateSigningKey(AlgES256)
-	if err != nil {
-		t.Fatal(err)
+	privDER, _ := x509.MarshalPKCS8PrivateKey(p256Priv)
+	pubDER, _ := x509.MarshalPKIXPublicKey(&p256Priv.PublicKey)
+	bad384 := SigningKeyEntry{
+		Alg:        AlgES384,
+		PrivatePEM: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privDER})),
+		PublicPEM:  string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})),
 	}
-	bad256 := p384
-	bad256.Alg = AlgES256
-	kr256 := &SigningKeyring{Active: "k1", Keys: map[string]SigningKeyEntry{"k1": bad256}}
-	if _, err := kr256.Sign([]byte(`{}`)); err == nil {
-		t.Fatal("expected P-384 key tagged ES256 to return error")
-	}
-
-	bad384 := p256
-	bad384.Alg = AlgES384
 	kr384 := &SigningKeyring{Active: "k1", Keys: map[string]SigningKeyEntry{"k1": bad384}}
 	if _, err := kr384.Sign([]byte(`{}`)); err == nil {
 		t.Fatal("expected P-256 key tagged ES384 to return error")

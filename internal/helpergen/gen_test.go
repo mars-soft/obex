@@ -98,7 +98,7 @@ func TestGenerateAndCompileGoHelperRoundTrip(t *testing.T) {
 		Lang:        "go",
 		Dir:         dir,
 		Name:        "svc-auth",
-		Alg:         "ES256",
+		Alg:         "ES384",
 		PackageName: "obexcrypto",
 		WithKeyring: true,
 	})
@@ -324,5 +324,8 @@ func TestGenerateStarterKeyringRetirePolicies(t *testing.T) {
 	}
 	if _, err := Generate(Options{Lang: "go", Dir: dir, Name: "go-chacha", Alg: "chacha20-poly1305", WithKeyring: true, Force: true}); err == nil {
 		t.Fatal("expected go standalone helper to reject chacha20-poly1305")
+	}
+	if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "no-p256", Alg: "ES256", WithKeyring: true, Force: true}); err == nil {
+		t.Fatal("expected standalone helper to reject ES256")
 	}
 }

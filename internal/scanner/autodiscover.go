@@ -17,6 +17,7 @@ import (
 
 type DiscoverOptions struct {
 	WorkspaceRoots []string
+	TLSHosts       []string
 	IncludeHost    bool
 	IncludeSSH     bool
 	IncludeTailnet bool
@@ -163,6 +164,18 @@ func AutoDiscover(ctx context.Context, opts DiscoverOptions) ([]inventory.Asset,
 		bAssets, vaults := discoverVaultsAndBrokers(ctx, now)
 		all = append(all, bAssets...)
 		sum.VaultsFound += vaults
+	}
+
+	tlsHosts := append([]string{}, opts.TLSHosts...)
+	if envHosts := strings.TrimSpace(os.Getenv("OBEX_TLS_HOSTS")); envHosts != "" {
+		for _, h := range strings.Split(envHosts, ",") {
+			if t := strings.TrimSpace(h); t != "" {
+				tlsHosts = append(tlsHosts, t)
+			}
+		}
+	}
+	if len(tlsHosts) > 0 {
+		all = append(all, ProbeTLSHosts(ctx, tlsHosts, now)...)
 	}
 
 	if err := ctx.Err(); err != nil {

@@ -108,11 +108,10 @@ class PairingStoreTest {
         val ekm = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         val nonce = "nonce-1234567890abcdef"
         val nextNonce = "next-1234567890abcdef"
-        val pubPem = "-----BEGIN PUBLIC KEY-----\nTEST\n-----END PUBLIC KEY-----\n"
         val body = """{"profile":"pqc-evict-2026"}""".toByteArray(Charsets.UTF_8)
         assertEquals(
-            "9fRPTEzOxi3AUm1JCj5alK0maede2z1Ci8krT1GBbqs",
-            CryptoKeystore.computePairProof(macKey, "dev-1", "ES256+HS256", pubPem, ekm)
+            "tXq7RCtZwBPjOiA-OrVUtD5TXn8mmwUtrzKrVxJqaKY",
+            CryptoKeystore.computePairProof(macKey, "dev-1", "HS256", "", ekm)
         )
         assertEquals(
             "GDCqrl6FiG9jXZ6fUzvnku1L51RIngSPzm7WpajWEvw",

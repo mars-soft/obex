@@ -17,7 +17,7 @@ import (
 func TestKeyringFileConnectorSigningRotationAndRollback(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "api-jwt.obex-keyring.json")
-	oldEntry, err := keyring.GenerateSigningKey(keyring.AlgES256)
+	oldEntry, err := keyring.GenerateSigningKey(keyring.AlgES384)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestKeyringFileConnectorSigningRotationAndRollback(t *testing.T) {
 		Asset: inventory.Asset{
 			ID:         "asset-sign",
 			Slot:       "sign.software",
-			CurrentAlg: keyring.AlgES256,
+			CurrentAlg: keyring.AlgES384,
 			Metadata:   map[string]string{"keyringFile": path},
 		},
 		TargetAlg: keyring.AlgEdDSA,
@@ -275,13 +275,13 @@ func TestKeyringFileRejectsSymlinkAndUpdatesAllowedAlgs(t *testing.T) {
 	dir := t.TempDir()
 	realPath := filepath.Join(dir, "real.obex-keyring.json")
 	linkPath := filepath.Join(dir, "link.obex-keyring.json")
-	oldEntry, err := keyring.GenerateSigningKey(keyring.AlgES256)
+	oldEntry, err := keyring.GenerateSigningKey(keyring.AlgES384)
 	if err != nil {
 		t.Fatal(err)
 	}
 	initial := keyring.SigningKeyring{
 		Active:      "k1",
-		AllowedAlgs: []string{keyring.AlgES256},
+		AllowedAlgs: []string{keyring.AlgES384},
 		Keys:        map[string]keyring.SigningKeyEntry{"k1": oldEntry},
 	}
 	if err := writeJSONAtomic(realPath, initial); err != nil {
@@ -297,7 +297,7 @@ func TestKeyringFileRejectsSymlinkAndUpdatesAllowedAlgs(t *testing.T) {
 	conn := &KeyringFileConnector{}
 	req := SwapRequest{
 		Asset: inventory.Asset{
-			ID: "a1", Slot: "sign.software", CurrentAlg: keyring.AlgES256,
+			ID: "a1", Slot: "sign.software", CurrentAlg: keyring.AlgES384,
 			Metadata: map[string]string{"keyringFile": realPath},
 		},
 		TargetAlg: keyring.AlgMLDSA87,
@@ -315,7 +315,7 @@ func TestKeyringFileRejectsSymlinkAndUpdatesAllowedAlgs(t *testing.T) {
 	}
 	rawRB, _ := os.ReadFile(realPath)
 	krRB, _ := keyring.ParseSigningKeyring(rawRB)
-	if len(krRB.AllowedAlgs) != 1 || krRB.AllowedAlgs[0] != keyring.AlgES256 {
+	if len(krRB.AllowedAlgs) != 1 || krRB.AllowedAlgs[0] != keyring.AlgES384 {
 		t.Fatalf("expected rollback to restore original allowedAlgs, got %v", krRB.AllowedAlgs)
 	}
 }
@@ -355,6 +355,9 @@ func TestSSHHostConnectorRotationAndRollback(t *testing.T) {
 	if err != nil || !strings.Contains(string(dropinRaw), "mlkem768x25519-sha256") {
 		t.Fatalf("expected hardened PQ sshd drop-in, got err=%v content=%q", err, string(dropinRaw))
 	}
+	if strings.Contains(string(dropinRaw), "nistp256") || strings.Contains(string(dropinRaw), "ssh_host_ecdsa_key") {
+		t.Fatalf("hardened sshd drop-in must not include ECDSA P-256: %q", string(dropinRaw))
+	}
 	if err := conn.Rollback(context.Background(), req, staged); err != nil {
 		t.Fatalf("ssh rollback: %v", err)
 	}
@@ -372,6 +375,7 @@ func TestSSHHostConnectorRejectsUnsupportedTargetAlg(t *testing.T) {
 	}{
 		{alg: "ml-dsa-65-ssh", dryRun: false},
 		{alg: "ml-dsa-65-ssh", dryRun: true},
+		{alg: "ecdsa-sha2-nistp256", dryRun: false},
 		{alg: "ssh-rsa", dryRun: false},
 		{alg: "", dryRun: false},
 	} {

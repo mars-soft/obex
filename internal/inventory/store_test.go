@@ -1,6 +1,8 @@
 package inventory
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -46,5 +48,78 @@ func TestReplaceAllPrunesStaleAssetsAndPreservesRotationTimestamp(t *testing.T) 
 	}
 	if len(reappeared.Assets) != 1 || reappeared.Assets[0].LastRotatedAt == nil || !reappeared.Assets[0].LastRotatedAt.Equal(rot) {
 		t.Fatalf("expected LastRotatedAt restored after transient disappearance, got %+v", reappeared.Assets)
+	}
+}
+
+func TestAuditLedgerUsesHMACSHA256AndPersistsAcrossReopen(t *testing.T) {
+	dir := t.TempDir()
+	s1, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ledger-hmac.key")); err != nil {
+		t.Fatalf("expected ledger-hmac.key to exist: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ledger-ed25519.key")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected legacy ledger-ed25519.key created")
+	}
+	if _, err := s1.AppendAudit(AuditEntry{Actor: "cli", Action: "scan", Status: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.AppendAudit(AuditEntry{Actor: "device:p1", Action: "swap", Status: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+
+	s2, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.VerifyAuditChain(); err != nil {
+		t.Fatalf("VerifyAuditChain failed after reopen: %v", err)
+	}
+
+	auditPath := filepath.Join(dir, "audit.jsonl")
+	raw, _ := os.ReadFile(auditPath)
+	raw[len(raw)-5] ^= 0xff
+	_ = os.WriteFile(auditPath, raw, 0o600)
+	if err := s2.VerifyAuditChain(); err == nil {
+		t.Fatalf("expected tampered HMAC audit chain to fail verification")
+	}
+}
+
+func TestOpenArchivesLegacyEd25519LedgerAndPreservesTamperDetection(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ledger-ed25519.key"), []byte("legacy-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "audit.jsonl"), []byte(`{"seq":1,"prevHash":"genesis","entryHash":"old","signature":"old"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open legacy dir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ledger-ed25519.key")); !os.IsNotExist(err) {
+		t.Fatalf("expected legacy ledger-ed25519.key to be removed on upgrade")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "audit.ed25519.legacy.jsonl")); err != nil {
+		t.Fatalf("expected legacy audit.jsonl archived to audit.ed25519.legacy.jsonl: %v", err)
+	}
+	if _, err := s.AppendAudit(AuditEntry{Actor: "cli", Action: "scan", Status: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.VerifyAuditChain(); err != nil {
+		t.Fatalf("expected fresh HMAC audit chain to verify after legacy archive: %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(dir, "ledger-hmac.key")); err != nil {
+		t.Fatal(err)
+	}
+	sTamper, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sTamper.VerifyAuditChain(); err == nil {
+		t.Fatalf("expected deleted ledger-hmac.key without legacy key to fail verification instead of wiping audit.jsonl")
 	}
 }

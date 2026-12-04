@@ -138,6 +138,10 @@ func validateHTTPSURL(rawURL string) (*url.URL, error) {
 }
 
 func PinnedNodePairComplete(rawURL, spkiPinHex, token, deviceID, name, alg, publicPEM string, timeoutMs int) (string, error) {
+	if alg != "HS256" {
+		return "", fmt.Errorf("obex: unsupported pairing algorithm %q (HS256 required)", alg)
+	}
+	publicPEM = ""
 	u, err := validateHTTPSURL(rawURL)
 	if err != nil {
 		return "", err
@@ -191,7 +195,6 @@ func PinnedNodePairComplete(rawURL, spkiPinHex, token, deviceID, name, alg, publ
 		"deviceId":   deviceID,
 		"name":       name,
 		"alg":        alg,
-		"publicPem":  publicPEM,
 	})
 	if err != nil {
 		return "", err

@@ -8,8 +8,7 @@ import java.util.UUID
 data class PairedNode(
     val host: String,
     val spkiPinHex: String,
-    val deviceId: String,
-    val pqAuth: Boolean = false
+    val deviceId: String
 )
 
 data class PairingInvite(
@@ -20,6 +19,7 @@ data class PairingInvite(
 
 object PairingStore {
     private const val PREFS = "obex_pairing_v1"
+    private const val CURRENT_AUTH_VERSION = 2
     private val HEX64 = Regex("^[0-9a-fA-F]{64}$")
     private val HOST_CHARS = Regex("^[A-Za-z0-9.\\-:\\[\\]]+$")
 
@@ -83,17 +83,18 @@ object PairingStore {
             .putString("host", node.host)
             .putString("pin", node.spkiPinHex)
             .putString("deviceId", node.deviceId)
-            .putBoolean("pqAuth", node.pqAuth)
+            .putInt("authVersion", CURRENT_AUTH_VERSION)
+            .remove("pqAuth")
             .apply()
     }
 
     fun load(ctx: Context): PairedNode? {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (sp.getInt("authVersion", 0) < CURRENT_AUTH_VERSION) return null
         val host = sp.getString("host", null) ?: return null
         val pin = sp.getString("pin", null) ?: return null
         val dev = sp.getString("deviceId", null) ?: return null
-        val pqAuth = sp.getBoolean("pqAuth", false)
-        return PairedNode(host = host, spkiPinHex = pin, deviceId = dev, pqAuth = pqAuth)
+        return PairedNode(host = host, spkiPinHex = pin, deviceId = dev)
     }
 
     fun clear(ctx: Context) {

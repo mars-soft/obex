@@ -49,7 +49,7 @@ def load_cipher(env_var: Optional[str] = None, file_path: Optional[str] = None, 
 class ObexSigner:
     def __init__(self, spec: dict):
         self.active: str = spec["active"]
-        self.allowed_algs = spec.get("allowedAlgs") or ["EdDSA", "ES256", "ES384", "HS256", "HS384", "HS512"]
+        self.allowed_algs = spec.get("allowedAlgs") or ["HS256", "HS384", "HS512", "EdDSA", "ES384"]
         self.keys: dict = dict(spec["keys"])
         if not self.active or self.active not in self.keys:
             raise ValueError("obex: signing keyring missing active key")
@@ -75,16 +75,16 @@ class ObexSigner:
             from cryptography.hazmat.primitives.serialization import load_pem_private_key
             priv = load_pem_private_key(entry["privatePem"].encode("utf-8"), password=None)
             sig = priv.sign(signing_input)
-        elif alg in ("ES256", "ES384"):
+        elif alg == "ES384":
             from cryptography.hazmat.primitives import hashes
             from cryptography.hazmat.primitives.asymmetric import ec
             from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
             from cryptography.hazmat.primitives.serialization import load_pem_private_key
             priv = load_pem_private_key(entry["privatePem"].encode("utf-8"), password=None)
-            h = hashes.SHA384() if alg == "ES384" else hashes.SHA256()
-            size = 48 if alg == "ES384" else 32
-            r, s = decode_dss_signature(priv.sign(signing_input, ec.ECDSA(h)))
-            sig = r.to_bytes(size, "big") + s.to_bytes(size, "big")
+            if not isinstance(priv, ec.EllipticCurvePrivateKey) or not isinstance(priv.curve, ec.SECP384R1):
+                raise ValueError("obex: ecdsa key curve mismatch")
+            r, s = decode_dss_signature(priv.sign(signing_input, ec.ECDSA(hashes.SHA384())))
+            sig = r.to_bytes(48, "big") + s.to_bytes(48, "big")
         else:
             raise ValueError(f"obex: unsupported alg: {alg}")
         return f"{signing_input.decode('ascii')}.{_b64u_encode(sig)}"
@@ -126,18 +126,18 @@ class ObexSigner:
             from cryptography.hazmat.primitives.serialization import load_pem_public_key
             pub = load_pem_public_key(entry["publicPem"].encode("utf-8"))
             pub.verify(sig, signing_input)
-        elif alg in ("ES256", "ES384"):
-            size = 48 if alg == "ES384" else 32
-            if len(sig) != size * 2:
+        elif alg == "ES384":
+            if len(sig) != 96:
                 raise ValueError("obex: invalid ECDSA signature length")
             from cryptography.hazmat.primitives import hashes
             from cryptography.hazmat.primitives.asymmetric import ec
             from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
             from cryptography.hazmat.primitives.serialization import load_pem_public_key
             pub = load_pem_public_key(entry["publicPem"].encode("utf-8"))
-            h = hashes.SHA384() if alg == "ES384" else hashes.SHA256()
-            der = encode_dss_signature(int.from_bytes(sig[:size], "big"), int.from_bytes(sig[size:], "big"))
-            pub.verify(der, signing_input, ec.ECDSA(h))
+            if not isinstance(pub, ec.EllipticCurvePublicKey) or not isinstance(pub.curve, ec.SECP384R1):
+                raise ValueError("obex: ecdsa key curve mismatch")
+            der = encode_dss_signature(int.from_bytes(sig[:48], "big"), int.from_bytes(sig[48:], "big"))
+            pub.verify(der, signing_input, ec.ECDSA(hashes.SHA384()))
         else:
             raise ValueError(f"obex: unsupported alg: {alg}")
         return json.loads(_b64u_decode(parts[1]).decode("utf-8")), kid, alg

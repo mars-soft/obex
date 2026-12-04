@@ -78,7 +78,7 @@ export class ObexSigner {
 
   constructor(spec: SigningKeyringSpec) {
     this.active = spec.active;
-    this.allowedAlgs = spec.allowedAlgs ?? ["EdDSA", "ES256", "ES384", "HS256", "HS384", "HS512"];
+    this.allowedAlgs = spec.allowedAlgs ?? ["HS256", "HS384", "HS512", "EdDSA", "ES384"];
     this.keys = { ...spec.keys };
     if (!this.active || !this.keys[this.active]) {
       throw new Error("obex: signing keyring missing active key");
@@ -107,11 +107,14 @@ export class ObexSigner {
     } else if (entry.alg === "EdDSA") {
       if (!entry.privatePem) throw new Error("obex: missing EdDSA privatePem");
       sig = cryptoSign(null, Buffer.from(signingInput, "utf8"), createPrivateKey(entry.privatePem));
-    } else if (entry.alg === "ES256" || entry.alg === "ES384") {
+    } else if (entry.alg === "ES384") {
       if (!entry.privatePem) throw new Error("obex: missing ECDSA privatePem");
-      const hashAlg = entry.alg === "ES384" ? "sha384" : "sha256";
-      sig = cryptoSign(hashAlg, Buffer.from(signingInput, "utf8"), {
-        key: createPrivateKey(entry.privatePem),
+      const priv = createPrivateKey(entry.privatePem);
+      if (priv.asymmetricKeyDetails?.namedCurve !== "secp384r1") {
+        throw new Error("obex: ecdsa key curve mismatch");
+      }
+      sig = cryptoSign("sha384", Buffer.from(signingInput, "utf8"), {
+        key: priv,
         dsaEncoding: "ieee-p1363",
       });
     } else {
@@ -159,10 +162,12 @@ export class ObexSigner {
     } else if (entry.alg === "EdDSA") {
       const pub = entry.publicPem ? createPublicKey(entry.publicPem) : createPublicKey(createPrivateKey(entry.privatePem!));
       valid = cryptoVerify(null, Buffer.from(signingInput, "utf8"), pub, sig);
-    } else if (entry.alg === "ES256" || entry.alg === "ES384") {
-      const hashAlg = entry.alg === "ES384" ? "sha384" : "sha256";
+    } else if (entry.alg === "ES384") {
       const pub = entry.publicPem ? createPublicKey(entry.publicPem) : createPublicKey(createPrivateKey(entry.privatePem!));
-      valid = cryptoVerify(hashAlg, Buffer.from(signingInput, "utf8"), { key: pub, dsaEncoding: "ieee-p1363" }, sig);
+      if (pub.asymmetricKeyDetails?.namedCurve !== "secp384r1") {
+        throw new Error("obex: ecdsa key curve mismatch");
+      }
+      valid = sig.length === 96 && cryptoVerify("sha384", Buffer.from(signingInput, "utf8"), { key: pub, dsaEncoding: "ieee-p1363" }, sig);
     }
     if (!valid) throw new Error("obex: invalid signature");
     const rawBody = Buffer.from(bodyB64, "base64url").toString("utf8");

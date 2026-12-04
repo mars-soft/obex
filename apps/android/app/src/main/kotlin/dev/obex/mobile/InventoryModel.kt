@@ -78,6 +78,7 @@ data class InventoryItem(
     fun whereLabel(): String = when {
         scope.startsWith("host:") -> scope.removePrefix("host:")
         scope.startsWith("repo:") -> scope.removePrefix("repo:")
+        scope.startsWith("tls:") -> scope.removePrefix("tls:")
         scope.startsWith("broker:") -> issuer.ifBlank { scope.removePrefix("broker:") }
         else -> scope
     }
@@ -183,9 +184,12 @@ object InventoryParser {
 
     fun isPublicKeyAlg(alg: String): Boolean {
         val a = alg.lowercase()
+        if (a.contains("mlkem") || a.contains("ml-kem") || a.contains("ml-dsa") || a.contains("sntrup")) return false
         return isRsaAlg(a) || a.contains("ecdsa") || a.contains("ecdh") ||
             a == "es256" || a == "es384" || a == "es512" ||
+            a == "p256" || a == "p-256" || a == "p384" || a == "p-384" || a == "p521" || a == "p-521" ||
+            a == "secp256r1" || a == "secp256k1" || a == "secp384r1" || a == "secp521r1" || a == "prime256v1" ||
             a.contains("ed25519") || a.contains("ed448") || a == "eddsa" ||
-            a == "x25519" || a == "age-x25519" || a == "x448" || a == "dsa"
+            a == "x25519" || a == "age-x25519" || a == "x448" || a == "dsa" || a == "ssh-dss"
     }
 }

@@ -12,8 +12,7 @@ import java.util.concurrent.atomic.AtomicReference
 class ObexClient(
     context: Context,
     private val host: String,
-    private val spkiPinHex: String,
-    private val pqAuth: Boolean = false
+    private val spkiPinHex: String
 ) {
     private data class RawNodeResponse(
         val status: Int,
@@ -33,7 +32,7 @@ class ObexClient(
         }
     }
 
-    fun completePairing(token: String, deviceId: String, deviceName: String, publicPem: String): JSONObject {
+    fun completePairing(token: String, deviceId: String, deviceName: String): JSONObject {
         val macKey = CryptoKeystore.deriveDeviceMacKey(token, deviceId)
         try {
             val raw = try {
@@ -43,8 +42,8 @@ class ObexClient(
                     token,
                     deviceId,
                     deviceName,
-                    "ES256+HS256",
-                    publicPem,
+                    "HS256",
+                    "",
                     15_000L
                 )
             } catch (e: Exception) {
@@ -70,31 +69,36 @@ class ObexClient(
         onError: (Boolean, String) -> Unit
     ): StreamHandle {
         val macKey = requireMacKey(deviceId)
-        val nonce = fetchFreshNonce()
-        val sig = CryptoKeystore.signCommand("stream", nonce, ByteArray(0))
+        val macCleared = AtomicBoolean(false)
+        fun clearMac() {
+            if (macCleared.compareAndSet(false, true)) {
+                macKey.fill(0)
+            }
+        }
+        val nonce = try {
+            fetchFreshNonce()
+        } catch (e: Exception) {
+            clearMac()
+            throw e
+        }
         val headers = JSONObject()
             .put("Accept", "text/event-stream")
             .put("Cache-Control", "no-cache")
             .put("Last-Event-ID", lastEventId)
             .put("X-Obex-Device", deviceId)
             .put("X-Obex-Nonce", nonce)
-            .put("X-Obex-Signature", sig)
-        if (macKey != null) {
-            headers.put("X-Obex-Mac", CryptoKeystore.macCommand(macKey, "stream", nonce, ByteArray(0)))
-        }
+            .put("X-Obex-Mac", CryptoKeystore.macCommand(macKey, "stream", nonce, ByteArray(0)))
         val handleRef = AtomicReference<StreamHandle?>(null)
         val rejected = AtomicBoolean(false)
         val listener = object : StreamListener {
             override fun onConnected(serverMac: String?, tlsEkm: String?): Boolean {
-                if (macKey != null) {
-                    val ok = CryptoKeystore.verifyStreamAck(macKey, nonce, tlsEkm.orEmpty(), serverMac.orEmpty())
-                    macKey.fill(0)
-                    if (!ok) {
-                        rejected.set(true)
-                        handleRef.get()?.close()
-                        onError(true, "Server stream MAC verification failed — re-pair required")
-                        return false
-                    }
+                val ok = CryptoKeystore.verifyStreamAck(macKey, nonce, tlsEkm.orEmpty(), serverMac.orEmpty())
+                clearMac()
+                if (!ok) {
+                    rejected.set(true)
+                    handleRef.get()?.close()
+                    onError(true, "Server stream MAC verification failed — re-pair required")
+                    return false
                 }
                 onConnected()
                 return true
@@ -106,16 +110,21 @@ class ObexClient(
             }
 
             override fun onError(fatal: Boolean, message: String?) {
-                macKey?.fill(0)
+                clearMac()
                 onError(fatal, message.orEmpty())
             }
         }
-        val handle = Obexcore.startPinnedNodeStream(
-            "https://$host/api/v1/stream",
-            spkiPinHex,
-            headers.toString(),
-            listener
-        )
+        val handle = try {
+            Obexcore.startPinnedNodeStream(
+                "https://$host/api/v1/stream",
+                spkiPinHex,
+                headers.toString(),
+                listener
+            )
+        } catch (e: Exception) {
+            clearMac()
+            throw e
+        }
         handleRef.set(handle)
         if (rejected.get()) {
             handle.close()
@@ -135,13 +144,9 @@ class ObexClient(
     ): JSONObject =
         signedRequest("POST", action, path, payload.toString(), deviceId, readTimeoutMs)
 
-    private fun requireMacKey(deviceId: String): ByteArray? {
-        val key = CryptoKeystore.loadDeviceMacKey(appContext, deviceId)
-        if (pqAuth && key == null) {
-            throw IOException("Device MAC key missing — re-pair required")
-        }
-        return key
-    }
+    private fun requireMacKey(deviceId: String): ByteArray =
+        CryptoKeystore.loadDeviceMacKey(appContext, deviceId)
+            ?: throw IOException("Device MAC key missing — re-pair required")
 
     private fun signedRequest(
         method: String,
@@ -154,17 +159,13 @@ class ObexClient(
         val macKey = requireMacKey(deviceId)
         val bodyBytes = bodyStr?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
         fun executeWithNonce(nonce: String): JSONObject {
-            val sig = CryptoKeystore.signCommand(action, nonce, bodyBytes)
             val headers = linkedMapOf(
                 "X-Obex-Device" to deviceId,
                 "X-Obex-Nonce" to nonce,
-                "X-Obex-Signature" to sig
+                "X-Obex-Mac" to CryptoKeystore.macCommand(macKey, action, nonce, bodyBytes)
             )
-            if (macKey != null) {
-                headers["X-Obex-Mac"] = CryptoKeystore.macCommand(macKey, action, nonce, bodyBytes)
-            }
             val res = rawRequest(method, path, bodyStr, headers, readTimeoutMs)
-            if (macKey != null && !CryptoKeystore.verifyServerMac(
+            if (!CryptoKeystore.verifyServerMac(
                     macKey,
                     res.status,
                     action,
@@ -191,7 +192,7 @@ class ObexClient(
                 }
             }
         } finally {
-            macKey?.fill(0)
+            macKey.fill(0)
         }
     }
 

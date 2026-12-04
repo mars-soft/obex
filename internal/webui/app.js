@@ -30,12 +30,15 @@ function formatAlg(raw) {
   const m = {
     "ssh-rsa": "RSA", "rsa-2048": "RSA-2048", "rsa-4096": "RSA-4096",
     "ssh-ed25519": "Ed25519", "eddsa": "Ed25519", "ed25519": "Ed25519",
-    "ecdsa-p256": "ECDSA", "es256": "ECDSA", "es384": "ECDSA-384", "es512": "ECDSA-521",
+    "ecdsa-p256": "ECDSA P-256", "ecdsa-256": "ECDSA P-256", "es256": "ES256 (P-256)",
+    "ecdsa-p384": "ECDSA P-384", "ecdsa-384": "ECDSA P-384", "es384": "ECDSA-384", "es512": "ECDSA-521",
+    "ecdsa-sha2-nistp256": "ECDSA P-256", "ecdsa-sha2-nistp384": "ECDSA P-384",
     "wireguard": "WireGuard", "wireguard-psk256": "WG-PSK",
-    "aes-256-gcm": "AES-GCM", "aes-256-cbc": "AES-CBC",
-    "xchacha20-poly1305": "XChaCha20", "hs256": "HMAC-256", "rs256": "RS256",
+    "aes-256-gcm": "AES-GCM", "aes-256-cbc": "AES-CBC", "aes-128-gcm": "AES-128", "aes-128-cbc": "AES-128-CBC",
+    "xchacha20-poly1305": "XChaCha20", "hs256": "HMAC-256", "hs384": "HMAC-384", "hs512": "HMAC-512", "rs256": "RS256",
     "x25519": "X25519", "x25519mlkem768": "PQ-Hybrid", "mlkem768x25519-sha256": "PQ-Hybrid",
-    "ml-dsa-65": "ML-DSA-65", "ml-dsa-65-ssh": "ML-DSA-65",
+    "ml-dsa-65": "ML-DSA-65", "ml-dsa-87": "ML-DSA-87", "ml-dsa-65-ssh": "ML-DSA-65",
+    "sha1": "SHA-1", "sha-1": "SHA-1", "md5": "MD5",
     "age-x25519": "Age-X25519", "age-x25519-pq": "Age-PQ", "fernet": "Fernet",
   };
   return m[(raw || "").toLowerCase()] || raw;
@@ -48,6 +51,7 @@ function assetLabel(a) {
 function formatScope(scope) {
   if (scope.startsWith("host:")) return scope.slice(5);
   if (scope.startsWith("repo:")) return scope.slice(5);
+  if (scope.startsWith("tls:")) return scope.slice(4);
   if (scope.startsWith("broker:")) return scope.slice(7).replace(/^./, (c) => c.toUpperCase());
   return scope;
 }

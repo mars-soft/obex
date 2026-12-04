@@ -22,9 +22,15 @@ export function generateAEADKey(alg = "aes-256-gcm") {
   return { alg, key: randomBytes(32).toString("base64url") };
 }
 
-export function generateSigningKey(alg = "EdDSA") {
+export function generateSigningKey(alg = "HS256") {
   if (alg === "HS256") {
     return { alg, secret: randomBytes(32).toString("base64url") };
+  }
+  if (alg === "HS384") {
+    return { alg, secret: randomBytes(48).toString("base64url") };
+  }
+  if (alg === "HS512") {
+    return { alg, secret: randomBytes(64).toString("base64url") };
   }
   if (alg === "EdDSA") {
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -34,8 +40,8 @@ export function generateSigningKey(alg = "EdDSA") {
       publicPem: publicKey.export({ type: "spki", format: "pem" }).toString(),
     };
   }
-  if (alg === "ES256") {
-    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  if (alg === "ES384") {
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-384" });
     return {
       alg,
       privatePem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
@@ -122,7 +128,7 @@ export class AEADKeyring {
 export class SigningKeyring {
   constructor(spec) {
     this.active = spec.active;
-    this.allowedAlgs = spec.allowedAlgs ?? ["HS256", "EdDSA", "ES256", "ML-DSA-65"];
+    this.allowedAlgs = spec.allowedAlgs ?? ["HS256", "HS384", "HS512", "EdDSA", "ES384", "ML-DSA-65"];
     this.keys = { ...spec.keys };
     if (!this.active || !this.keys[this.active]) {
       throw new Error("obex: signing keyring missing active key");
@@ -170,10 +176,21 @@ export class SigningKeyring {
   }
 }
 
+function hmacParams(alg) {
+  if (alg === "HS256") return { hash: "sha256", minBytes: 32 };
+  if (alg === "HS384") return { hash: "sha384", minBytes: 48 };
+  if (alg === "HS512") return { hash: "sha512", minBytes: 64 };
+  return null;
+}
+
 function signEntry(entry, msg) {
-  if (entry.alg === "HS256") {
-    const key = Buffer.from(entry.secret, "base64url");
-    return createHmac("sha256", key).update(msg).digest();
+  const hp = hmacParams(entry.alg);
+  if (hp) {
+    const key = Buffer.from(entry.secret || "", "base64url");
+    if (key.length < hp.minBytes) {
+      throw new Error(`obex: invalid ${entry.alg} secret`);
+    }
+    return createHmac(hp.hash, key).update(msg).digest();
   }
   if (entry.alg === "EdDSA") {
     const key = createPrivateKey(entry.privatePem);
@@ -182,12 +199,12 @@ function signEntry(entry, msg) {
     }
     return cryptoSign(null, msg, key);
   }
-  if (entry.alg === "ES256") {
+  if (entry.alg === "ES384") {
     const key = createPrivateKey(entry.privatePem);
-    if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
-      throw new Error("obex: key type mismatch for ES256");
+    if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "secp384r1") {
+      throw new Error("obex: key type mismatch for ES384");
     }
-    return cryptoSign("sha256", msg, { key, dsaEncoding: "ieee-p1363" });
+    return cryptoSign("sha384", msg, { key, dsaEncoding: "ieee-p1363" });
   }
   if (entry.alg === "ML-DSA-65") {
     const key = createPrivateKey(entry.privatePem);
@@ -200,7 +217,7 @@ function signEntry(entry, msg) {
 }
 
 function verifyEntry(entry, msg, sig) {
-  if (entry.alg === "HS256") {
+  if (hmacParams(entry.alg)) {
     const expected = signEntry(entry, msg);
     return expected.length === sig.length && timingSafeEqual(expected, sig);
   }
@@ -214,15 +231,15 @@ function verifyEntry(entry, msg, sig) {
     }
     return cryptoVerify(null, msg, key, sig);
   }
-  if (entry.alg === "ES256") {
+  if (entry.alg === "ES384") {
     const key = createPublicKey(entry.publicPem);
-    if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
-      throw new Error("obex: key type mismatch for ES256");
+    if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "secp384r1") {
+      throw new Error("obex: key type mismatch for ES384");
     }
-    if (sig.length !== 64) {
+    if (sig.length !== 96) {
       return false;
     }
-    return cryptoVerify("sha256", msg, { key, dsaEncoding: "ieee-p1363" }, sig);
+    return cryptoVerify("sha384", msg, { key, dsaEncoding: "ieee-p1363" }, sig);
   }
   if (entry.alg === "ML-DSA-65") {
     const key = createPublicKey(entry.publicPem);

@@ -1,19 +1,12 @@
 package remote
 
 import (
-	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
-	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
-	"math/big"
 	"mime"
 	"net/http"
 	"net/url"
@@ -24,13 +17,15 @@ import (
 	"time"
 )
 
-const maxActiveChallenges = 1024
+const (
+	maxActiveChallenges = 1024
+	DeviceAlgHS256      = "HS256"
+)
 
 type EnrolledDevice struct {
 	ID         string    `json:"id"`
 	Name       string    `json:"name"`
 	Alg        string    `json:"alg"`
-	PublicPEM  string    `json:"publicPem"`
 	MACKeyB64  string    `json:"-"`
 	EnrolledAt time.Time `json:"enrolledAt"`
 }
@@ -39,7 +34,6 @@ type storedDevice struct {
 	ID         string    `json:"id"`
 	Name       string    `json:"name"`
 	Alg        string    `json:"alg"`
-	PublicPEM  string    `json:"publicPem"`
 	MACKeyB64  string    `json:"macKeyB64,omitempty"`
 	EnrolledAt time.Time `json:"enrolledAt"`
 }
@@ -50,7 +44,7 @@ func (d EnrolledDevice) Redacted() EnrolledDevice {
 }
 
 func (d EnrolledDevice) HasPQAuth() bool {
-	return d.Alg == "HS256" || d.Alg == "ES256+HS256"
+	return d.Alg == DeviceAlgHS256
 }
 
 func (d EnrolledDevice) macKeyBytes() ([]byte, error) {
@@ -99,14 +93,23 @@ func OpenDeviceAuth(stateDir string) (*DeviceAuth, error) {
 			return nil, err
 		}
 		for _, d := range list {
-			a.devices[d.ID] = EnrolledDevice{
+			if d.Alg != DeviceAlgHS256 || d.ID == "" {
+				continue
+			}
+			dev := EnrolledDevice{
 				ID:         d.ID,
 				Name:       d.Name,
 				Alg:        d.Alg,
-				PublicPEM:  d.PublicPEM,
 				MACKeyB64:  d.MACKeyB64,
 				EnrolledAt: d.EnrolledAt,
 			}
+			if _, err := dev.macKeyBytes(); err != nil {
+				continue
+			}
+			a.devices[d.ID] = dev
+		}
+		if len(a.devices) < len(list) {
+			_ = a.saveDevicesLocked()
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
@@ -137,91 +140,53 @@ func (a *DeviceAuth) CreatePairingURI(hostAddr, spkiPin string, ttl time.Duratio
 	return "obex://pair?" + q.Encode(), token, nil
 }
 
-func (a *DeviceAuth) CompletePairing(token, deviceID, name, alg, publicPEM string) (EnrolledDevice, error) {
-	return a.CompletePairingWithProof(token, "", "", deviceID, name, alg, publicPEM, "")
-}
-
-func (a *DeviceAuth) CompletePairingWithProof(token, tokenID, tokenProof, deviceID, name, alg, publicPEM, tlsEkmHex string) (EnrolledDevice, error) {
+func (a *DeviceAuth) CompletePairingWithProof(tokenID, tokenProof, deviceID, name, alg, tlsEkmHex string) (EnrolledDevice, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if os.Getenv("OBEX_REQUIRE_PQ_AUTH") == "1" && alg != "ES256+HS256" && alg != "HS256" {
-		return EnrolledDevice{}, errors.New("obex: PQ device auth required — use ES256+HS256 or HS256")
+	if alg != DeviceAlgHS256 {
+		return EnrolledDevice{}, fmt.Errorf("obex: unsupported device key algorithm %q (HS256 required)", alg)
 	}
-	if deviceID == "" {
+	if strings.TrimSpace(deviceID) == "" {
 		return EnrolledDevice{}, errors.New("obex: device id required")
 	}
-	if tokenID != "" && token != "" {
-		return EnrolledDevice{}, errors.New("obex: raw token cannot be sent with tokenId")
+	wantID := strings.ToLower(strings.TrimSpace(tokenID))
+	if wantID == "" {
+		return EnrolledDevice{}, errors.New("obex: pairing tokenId required")
+	}
+	if strings.TrimSpace(tokenProof) == "" {
+		return EnrolledDevice{}, errors.New("obex: pairing token proof required")
 	}
 
 	now := time.Now().UTC()
 	matched := ""
-	if tokenID != "" {
-		if alg != "ES256+HS256" && alg != "HS256" {
-			return EnrolledDevice{}, errors.New("obex: token proof pairing requires ES256+HS256 or HS256")
+	for k, t := range a.tickets {
+		if now.After(t.ExpiresAt) {
+			delete(a.tickets, k)
+			continue
 		}
-		if tokenProof == "" {
-			return EnrolledDevice{}, errors.New("obex: pairing token proof required")
-		}
-		wantID := strings.ToLower(strings.TrimSpace(tokenID))
-		for k, t := range a.tickets {
-			if now.After(t.ExpiresAt) {
-				delete(a.tickets, k)
-				continue
-			}
-			if subtle.ConstantTimeCompare([]byte(ComputePairingTokenID(k)), []byte(wantID)) == 1 {
-				matched = k
-			}
-		}
-		if matched == "" {
-			return EnrolledDevice{}, errors.New("obex: invalid or expired pairing token")
-		}
-		macKey := DeriveDeviceMACKey(matched, deviceID)
-		wantProof := ComputePairingProof(macKey, deviceID, alg, publicPEM, tlsEkmHex)
-		if subtle.ConstantTimeCompare([]byte(tokenProof), []byte(wantProof)) != 1 {
-			return EnrolledDevice{}, errors.New("obex: invalid pairing token proof")
-		}
-	} else {
-		for k, t := range a.tickets {
-			if now.After(t.ExpiresAt) {
-				delete(a.tickets, k)
-				continue
-			}
-			if subtle.ConstantTimeCompare([]byte(k), []byte(token)) == 1 {
-				matched = k
-			}
-		}
-		if matched == "" {
-			return EnrolledDevice{}, errors.New("obex: invalid or expired pairing token")
+		if subtle.ConstantTimeCompare([]byte(ComputePairingTokenID(k)), []byte(wantID)) == 1 {
+			matched = k
 		}
 	}
-
-	var macKeyB64 string
-	switch alg {
-	case "ES256+HS256":
-		if _, err := parseDevicePubKey("ES256", publicPEM); err != nil {
-			return EnrolledDevice{}, err
-		}
-		macKeyB64 = base64.RawURLEncoding.EncodeToString(DeriveDeviceMACKey(matched, deviceID))
-	case "HS256":
-		macKeyB64 = base64.RawURLEncoding.EncodeToString(DeriveDeviceMACKey(matched, deviceID))
-	case "ES256", "EdDSA":
-		if _, err := parseDevicePubKey(alg, publicPEM); err != nil {
-			return EnrolledDevice{}, err
-		}
-	default:
-		return EnrolledDevice{}, fmt.Errorf("obex: unsupported device key algorithm %q", alg)
+	if matched == "" {
+		return EnrolledDevice{}, errors.New("obex: invalid or expired pairing token")
+	}
+	macKey := DeriveDeviceMACKey(matched, deviceID)
+	wantProof := ComputePairingProof(macKey, deviceID, DeviceAlgHS256, "", tlsEkmHex)
+	if subtle.ConstantTimeCompare([]byte(tokenProof), []byte(wantProof)) != 1 {
+		clear(macKey)
+		return EnrolledDevice{}, errors.New("obex: invalid pairing token proof")
 	}
 	delete(a.tickets, matched)
 	dev := EnrolledDevice{
 		ID:         deviceID,
 		Name:       name,
-		Alg:        alg,
-		PublicPEM:  publicPEM,
-		MACKeyB64:  macKeyB64,
+		Alg:        DeviceAlgHS256,
+		MACKeyB64:  base64.RawURLEncoding.EncodeToString(macKey),
 		EnrolledAt: now,
 	}
+	clear(macKey)
 	a.devices[deviceID] = dev
 	return dev, a.saveDevicesLocked()
 }
@@ -268,11 +233,7 @@ func (a *DeviceAuth) IssueChallenge() (string, time.Time, error) {
 	return nonce, exp, nil
 }
 
-func (a *DeviceAuth) VerifySignedCommand(deviceID, nonce, action string, body []byte, sigB64 string) (EnrolledDevice, error) {
-	return a.VerifySignedRequest(deviceID, nonce, action, body, sigB64, "")
-}
-
-func (a *DeviceAuth) VerifySignedRequest(deviceID, nonce, action string, body []byte, sigB64, macB64 string) (EnrolledDevice, error) {
+func (a *DeviceAuth) VerifySignedRequest(deviceID, nonce, action string, body []byte, macB64 string) (EnrolledDevice, error) {
 	a.mu.Lock()
 	dev, ok := a.devices[deviceID]
 	ch, hasCh := a.challenges[nonce]
@@ -287,96 +248,13 @@ func (a *DeviceAuth) VerifySignedRequest(deviceID, nonce, action string, body []
 	if !hasCh || time.Now().UTC().After(ch.ExpiresAt) {
 		return EnrolledDevice{}, errors.New("obex: invalid or expired challenge nonce")
 	}
-	if os.Getenv("OBEX_REQUIRE_PQ_AUTH") == "1" && !dev.HasPQAuth() {
-		return EnrolledDevice{}, errors.New("obex: PQ device auth required — re-pair device")
+	if dev.Alg != DeviceAlgHS256 {
+		return EnrolledDevice{}, errors.New("obex: HS256 device auth required — re-pair device")
 	}
-	msg := CanonicalCommandPayload(action, nonce, body)
-	macMsg := CanonicalMACPayload(action, nonce, body)
-	switch dev.Alg {
-	case "HS256":
-		cand := sigB64
-		if cand == "" {
-			cand = macB64
-		}
-		if err := verifyDeviceMAC(dev, macMsg, cand); err != nil {
-			return EnrolledDevice{}, err
-		}
-	case "ES256+HS256":
-		if err := verifyES256Signature(dev.PublicPEM, msg, sigB64); err != nil {
-			return EnrolledDevice{}, err
-		}
-		if err := verifyDeviceMAC(dev, macMsg, macB64); err != nil {
-			return EnrolledDevice{}, err
-		}
-	case "EdDSA":
-		sig, err := base64.RawURLEncoding.DecodeString(sigB64)
-		if err != nil {
-			return EnrolledDevice{}, errors.New("obex: malformed signature encoding")
-		}
-		pub, err := parseDevicePubKey("EdDSA", dev.PublicPEM)
-		if err != nil {
-			return EnrolledDevice{}, err
-		}
-		if !ed25519.Verify(pub.(ed25519.PublicKey), msg, sig) {
-			return EnrolledDevice{}, errors.New("obex: invalid EdDSA device signature")
-		}
-	case "ES256":
-		if err := verifyES256Signature(dev.PublicPEM, msg, sigB64); err != nil {
-			return EnrolledDevice{}, err
-		}
-	default:
-		return EnrolledDevice{}, fmt.Errorf("obex: unsupported device key algorithm %q", dev.Alg)
+	if err := verifyDeviceMAC(dev, CanonicalMACPayload(action, nonce, body), macB64); err != nil {
+		return EnrolledDevice{}, err
 	}
 	return dev, nil
-}
-
-func verifyES256Signature(publicPEM string, msg []byte, sigB64 string) error {
-	sig, err := base64.RawURLEncoding.DecodeString(sigB64)
-	if err != nil {
-		return errors.New("obex: malformed signature encoding")
-	}
-	if len(sig) != 64 {
-		return errors.New("obex: invalid ES256 signature length")
-	}
-	pub, err := parseDevicePubKey("ES256", publicPEM)
-	if err != nil {
-		return err
-	}
-	digest := sha256.Sum256(msg)
-	r := new(big.Int).SetBytes(sig[:32])
-	s := new(big.Int).SetBytes(sig[32:])
-	if !ecdsa.Verify(pub.(*ecdsa.PublicKey), digest[:], r, s) {
-		return errors.New("obex: invalid ES256 device signature")
-	}
-	return nil
-}
-
-func CanonicalCommandPayload(action, nonce string, body []byte) []byte {
-	sum := sha256.Sum256(body)
-	return []byte(action + ":" + nonce + ":" + hex.EncodeToString(sum[:]))
-}
-
-func parseDevicePubKey(alg, publicPEM string) (any, error) {
-	block, _ := pem.Decode([]byte(publicPEM))
-	if block == nil {
-		return nil, errors.New("obex: invalid device public key PEM")
-	}
-	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
-	if err != nil {
-		return nil, err
-	}
-	switch alg {
-	case "EdDSA":
-		if _, ok := pub.(ed25519.PublicKey); !ok {
-			return nil, errors.New("obex: expected Ed25519 public key")
-		}
-	case "ES256":
-		ec, ok := pub.(*ecdsa.PublicKey)
-		if !ok || ec.Curve.Params().Name != "P-256" {
-			return nil, errors.New("obex: expected ECDSA P-256 public key")
-		}
-	}
-	return pub, nil
 }
 
 func (a *DeviceAuth) RevokeDevice(deviceID string) error {
@@ -396,7 +274,6 @@ func (a *DeviceAuth) saveDevicesLocked() error {
 			ID:         d.ID,
 			Name:       d.Name,
 			Alg:        d.Alg,
-			PublicPEM:  d.PublicPEM,
 			MACKeyB64:  d.MACKeyB64,
 			EnrolledAt: d.EnrolledAt,
 		})

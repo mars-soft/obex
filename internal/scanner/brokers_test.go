@@ -98,4 +98,63 @@ func TestProbeCloudflareWithDetectsPQAndLegacyZones(t *testing.T) {
 	if assets[1].CurrentAlg != "tls-1.2" || prof.IsCompliant(assets[1].Slot, assets[1].CurrentAlg) {
 		t.Fatalf("expected legacy zone non-compliant as tls-1.2, got alg=%s", assets[1].CurrentAlg)
 	}
+
+	caProbeFn := func(_ context.Context, host string) (tlsprobe.Result, error) {
+		if host == "pq.example.com" {
+			return tlsprobe.Result{
+				Host: host, TLSVersion: tls.VersionTLS13, CurveID: tls.X25519MLKEM768, CurveName: "x25519mlkem768",
+				IsTLS13: true, IsPQ: true, LeafAlg: "ECDSA-P384", LeafSubject: host, LeafExpiry: "2027-06-01",
+				CAAlg: "ECDSA-P384", CAIssuer: "CNSA Root CA", CAExpiry: "2035-01-01",
+				CAChain: []string{"CNSA Root CA (ECDSA-P384)"},
+			}, nil
+		}
+		return tlsprobe.Result{
+			Host: host, TLSVersion: tls.VersionTLS13, CurveID: tls.X25519MLKEM768, CurveName: "x25519mlkem768",
+			IsTLS13: true, IsPQ: true, LeafAlg: "ECDSA-P256", LeafSubject: host, LeafExpiry: "2027-02-01",
+			CAAlg: "ECDSA-P256", CAIssuer: "WE1", CAExpiry: "2029-02-20",
+			CAChain: []string{"WE1 (ECDSA-P256)"},
+		}, nil
+	}
+	caAssets := probeCloudflareWith(context.Background(), srv.URL, "tok", srv.Client(), caProbeFn, time.Now().UTC())
+	foundP256CA := false
+	foundP384CA := false
+	for _, a := range caAssets {
+		if a.Slot == "sign.tls.ca" && a.CurrentAlg == "ECDSA-P256" {
+			foundP256CA = true
+			if prof.IsCompliant(a.Slot, a.CurrentAlg) {
+				t.Fatal("expected ECDSA-P256 CA chain to violate pq-hybrid-2026")
+			}
+			if !strings.Contains(a.Metadata["impact"], "March 15, 2027") {
+				t.Fatalf("expected Chrome March 15, 2027 guidance in CA impact, got %q", a.Metadata["impact"])
+			}
+		}
+		if a.Slot == "sign.tls.ca" && a.CurrentAlg == "ECDSA-P384" {
+			foundP384CA = true
+			if !prof.IsCompliant(a.Slot, a.CurrentAlg) {
+				t.Fatal("expected ECDSA-P384 CA chain to comply with pq-hybrid-2026")
+			}
+		}
+	}
+	if !foundP256CA || !foundP384CA {
+		t.Fatalf("expected both P-256 and P-384 CA chain assets, got p256=%v p384=%v", foundP256CA, foundP384CA)
+	}
+	for _, a := range caAssets {
+		if a.Connector != "cloudflare" {
+			t.Fatalf("expected cloudflare connector on CF zone assets, got %q on %s", a.Connector, a.Name)
+		}
+	}
+	genericAssets := assetsFromTLSProbeResult(tlsprobe.Result{
+		Host: "api.example.com", HostPort: "api.example.com:443", CurveName: "x25519mlkem768",
+		LeafAlg: "ECDSA-P384", LeafSubject: "api.example.com", LeafExpiry: "2027-06-01",
+		CAAlg: "ECDSA-P256", CAIssuer: "R10", CAExpiry: "2027-03-12",
+		CAChain: []string{"R10 (ECDSA-P256)"},
+	}, "", "", time.Now().UTC(), true)
+	if len(genericAssets) != 3 {
+		t.Fatalf("expected 3 generic tls-probe assets, got %d", len(genericAssets))
+	}
+	for _, a := range genericAssets {
+		if a.Connector != "tls-probe" {
+			t.Fatalf("expected tls-probe connector on generic TLS probe asset, got %q on %s", a.Connector, a.Name)
+		}
+	}
 }

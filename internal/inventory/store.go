@@ -2,28 +2,26 @@ package inventory
 
 import (
 	"bufio"
-	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
 
 type Store struct {
-	mu       sync.Mutex
-	dir      string
-	signPriv ed25519.PrivateKey
-	signPub  ed25519.PublicKey
+	mu      sync.Mutex
+	dir     string
+	hmacKey []byte
 }
 
 func Open(dir string) (*Store, error) {
@@ -40,42 +38,40 @@ func Open(dir string) (*Store, error) {
 func (s *Store) Dir() string { return s.dir }
 
 func (s *Store) loadOrCreateLedgerKey() error {
-	keyPath := filepath.Join(s.dir, "ledger-ed25519.key")
+	keyPath := filepath.Join(s.dir, "ledger-hmac.key")
 	raw, err := os.ReadFile(keyPath)
 	if err == nil {
-		block, _ := pem.Decode(raw)
-		if block == nil {
-			return errors.New("obex: corrupted ledger signing key")
+		key, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(string(raw)))
+		if err != nil || len(key) != 32 {
+			return errors.New("obex: corrupted ledger hmac key")
 		}
-		k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-		if err != nil {
-			return err
-		}
-		priv, ok := k.(ed25519.PrivateKey)
-		if !ok {
-			return errors.New("obex: ledger key is not ed25519")
-		}
-		s.signPriv = priv
-		s.signPub = priv.Public().(ed25519.PublicKey)
+		s.hmacKey = key
 		return nil
 	}
 	if !os.IsNotExist(err) {
 		return err
 	}
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
+	legacyKeyPath := filepath.Join(s.dir, "ledger-ed25519.key")
+	if _, statErr := os.Stat(legacyKeyPath); statErr == nil {
+		auditPath := filepath.Join(s.dir, "audit.jsonl")
+		if _, aErr := os.Stat(auditPath); aErr == nil {
+			if err := os.Rename(auditPath, filepath.Join(s.dir, "audit.ed25519.legacy.jsonl")); err != nil {
+				return fmt.Errorf("obex: archive legacy ed25519 audit ledger: %w", err)
+			}
+		}
+		if err := os.Remove(legacyKeyPath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("obex: remove legacy ed25519 ledger key: %w", err)
+		}
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
 		return err
 	}
-	der, err := x509.MarshalPKCS8PrivateKey(priv)
-	if err != nil {
+	enc := base64.RawURLEncoding.EncodeToString(key) + "\n"
+	if err := os.WriteFile(keyPath, []byte(enc), 0o600); err != nil {
 		return err
 	}
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
-	if err := os.WriteFile(keyPath, pemBytes, 0o600); err != nil {
-		return err
-	}
-	s.signPriv = priv
-	s.signPub = pub
+	s.hmacKey = key
 	return nil
 }
 
@@ -235,7 +231,9 @@ func (s *Store) AppendAudit(entry AuditEntry) (AuditEntry, error) {
 	}
 	sum := sha256.Sum256(canonical)
 	entry.EntryHash = hex.EncodeToString(sum[:])
-	entry.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(s.signPriv, sum[:]))
+	mac := hmac.New(sha256.New, s.hmacKey)
+	mac.Write(sum[:])
+	entry.Signature = base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 
 	line, err := json.Marshal(entry)
 	if err != nil {
@@ -295,7 +293,9 @@ func (s *Store) VerifyAuditChain() error {
 		if hex.EncodeToString(sum[:]) != e.EntryHash {
 			return fmt.Errorf("obex: entry hash tampered at seq %d", e.Seq)
 		}
-		if !ed25519.Verify(s.signPub, sum[:], sig) {
+		mac := hmac.New(sha256.New, s.hmacKey)
+		mac.Write(sum[:])
+		if !hmac.Equal(mac.Sum(nil), sig) {
 			return fmt.Errorf("obex: invalid signature at seq %d", e.Seq)
 		}
 		expectedPrev = e.EntryHash

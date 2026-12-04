@@ -92,8 +92,8 @@ func TestCLIScanPlanSwapAuditEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse rotated keyring: %v", err)
 	}
-	if krAfterLive.Keys[krAfterLive.Active].Alg != keyring.AlgEdDSA {
-		t.Fatalf("expected rotated active alg EdDSA, got %s", krAfterLive.Keys[krAfterLive.Active].Alg)
+	if krAfterLive.Keys[krAfterLive.Active].Alg != keyring.AlgHS256 {
+		t.Fatalf("expected rotated active alg HS256, got %s", krAfterLive.Keys[krAfterLive.Active].Alg)
 	}
 	oldEntry, stillOld := krAfterLive.Keys["legacy-rsa-1"]
 	if !stillOld || oldEntry.RetireAfter == "" {
