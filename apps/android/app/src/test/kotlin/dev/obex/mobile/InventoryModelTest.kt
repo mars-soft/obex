@@ -19,9 +19,14 @@ class InventoryModelTest {
         assertTrue(InventoryParser.isPublicKeyAlg("EdDSA"))
         assertTrue(InventoryParser.isPublicKeyAlg("ed25519"))
         assertTrue(InventoryParser.isPublicKeyAlg("ES256"))
+        assertTrue(InventoryParser.isPublicKeyAlg("ECDSA-P256"))
+        assertTrue(InventoryParser.isPublicKeyAlg("ecdsa-sha2-nistp256"))
         assertTrue(InventoryParser.isPublicKeyAlg("X25519"))
         assertTrue(InventoryParser.isPublicKeyAlg("age-x25519"))
         assertFalse(InventoryParser.isPublicKeyAlg("age-x25519-pq"))
+        assertFalse(InventoryParser.isPublicKeyAlg("x25519mlkem768"))
+        assertFalse(InventoryParser.isPublicKeyAlg("secp256r1mlkem768"))
+        assertFalse(InventoryParser.isPublicKeyAlg("ML-DSA-65"))
         assertFalse(InventoryParser.isPublicKeyAlg("HS256"))
         assertFalse(InventoryParser.isPublicKeyAlg("aes-256-gcm"))
     }
@@ -44,10 +49,10 @@ class InventoryModelTest {
               ],
               "plan": {
                 "byAsset": {
-                  "k1": { "targetAlg": "EdDSA" }
+                  "k1": { "targetAlg": "HS256" }
                 },
                 "targetAlgs": {
-                  "k1": ["EdDSA", "ES256", "ES384", "ML-DSA-65", "ML-DSA-87"]
+                  "k1": ["HS256", "EdDSA", "ES384", "ML-DSA-65", "ML-DSA-87"]
                 }
               }
             }
@@ -56,8 +61,8 @@ class InventoryModelTest {
         assertEquals(1, items.size)
         assertEquals("api-jwt", items[0].label)
         assertEquals(RotationMode.AUTO, items[0].rotation)
-        assertEquals("EdDSA", items[0].targetAlg)
-        assertEquals(listOf("EdDSA", "ES256", "ES384", "ML-DSA-65", "ML-DSA-87"), items[0].targetAlgs)
+        assertEquals("HS256", items[0].targetAlg)
+        assertEquals(listOf("HS256", "EdDSA", "ES384", "ML-DSA-65", "ML-DSA-87"), items[0].targetAlgs)
         assertEquals("ttl", items[0].retirePolicy)
         assertEquals(3600L, items[0].graceSeconds)
         assertTrue(items[0].canAutoRotate)

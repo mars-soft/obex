@@ -127,10 +127,10 @@ func classifyCryptoKey(name, repo string) (cryptoKeySpec, bool) {
 		}, true
 	case strings.Contains(upper, "APNS_KEY") || strings.Contains(upper, "APPLE_REVOCATION"):
 		return cryptoKeySpec{
-			slot: "sign.software", alg: "ES256", readiness: inventory.ReadinessNeedsRefactor,
+			slot: "sign.software", alg: "ES256", readiness: inventory.ReadinessVendorLocked,
 			rotation: "guided", issuer: "Apple", connector: "1password",
 			purpose: "Apple ECDSA P-256 signing key for " + repo,
-			impact:  "Generate a new P8 key in Apple Developer portal and update " + repo + ".",
+			impact:  "Apple mandates ECDSA P-256 (ES256) for APNs/revocation; rotate P8 key in Apple Developer portal until Apple supports PQC.",
 		}, true
 	case strings.Contains(upper, "AGE_PRIVATE_KEY"):
 		return cryptoKeySpec{
@@ -144,7 +144,7 @@ func classifyCryptoKey(name, repo string) (cryptoKeySpec, bool) {
 			slot: "sign.software", alg: "RS256", readiness: inventory.ReadinessNeedsRefactor,
 			rotation: "manual", issuer: "Self-hosted", connector: "keyring-file",
 			purpose: "Asymmetric private key signing tokens in " + repo,
-			impact:  "Switch token verification to Ed25519 and roll out a new keypair.",
+			impact:  "Switch token verification to HS256 or ML-DSA-65 and roll out a new keypair.",
 		}, true
 	case strings.Contains(upper, "ENCRYPTION_KEY") || strings.Contains(upper, "ENCRYPTION_SECRET") || strings.Contains(upper, "MFA_SECRET") || strings.Contains(upper, "OBEX_KEYRING"):
 		return cryptoKeySpec{

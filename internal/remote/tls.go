@@ -42,7 +42,7 @@ func (r *renewingCert) getCertificate(_ *tls.ClientHelloInfo) (*tls.Certificate,
 	defer r.mu.Unlock()
 	if time.Until(r.notAfter) < 30*24*time.Hour && time.Now().After(r.retryAfter) {
 		renewed := false
-		if priv, ok := r.cert.PrivateKey.(*ecdsa.PrivateKey); ok {
+		if priv, ok := r.cert.PrivateKey.(*ecdsa.PrivateKey); ok && priv.Curve == elliptic.P384() {
 			if err := writeECDSACertAtomic(r.certPath, r.keyPath, priv, r.hosts, false); err == nil {
 				if reloaded, err := tls.LoadX509KeyPair(r.certPath, r.keyPath); err == nil {
 					if parsed, err := x509.ParseCertificate(reloaded.Certificate[0]); err == nil {
@@ -65,8 +65,19 @@ func LoadOrCreatePinnedTLS(stateDir string, hosts []string) (*PinnedTLS, error) 
 	certPath := filepath.Join(stateDir, "remote-tls.crt")
 	keyPath := filepath.Join(stateDir, "remote-tls.key")
 
+	needNewKey := false
 	if _, err := os.Stat(certPath); os.IsNotExist(err) {
-		priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		needNewKey = true
+	} else if existing, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
+		if priv, ok := existing.PrivateKey.(*ecdsa.PrivateKey); !ok || priv.Curve != elliptic.P384() {
+			needNewKey = true
+		}
+	} else {
+		needNewKey = true
+	}
+
+	if needNewKey {
+		priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +95,7 @@ func LoadOrCreatePinnedTLS(stateDir string, hosts []string) (*PinnedTLS, error) 
 		return nil, err
 	}
 	if time.Until(leaf.NotAfter) < 30*24*time.Hour {
-		if priv, ok := cert.PrivateKey.(*ecdsa.PrivateKey); ok {
+		if priv, ok := cert.PrivateKey.(*ecdsa.PrivateKey); ok && priv.Curve == elliptic.P384() {
 			if err := writeECDSACertAtomic(certPath, keyPath, priv, hosts, false); err != nil {
 				return nil, err
 			}
@@ -193,17 +204,16 @@ func writeECDSACertAtomic(certPath, keyPath string, priv *ecdsa.PrivateKey, host
 	if err != nil {
 		return err
 	}
-	if err := atomicWriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
-		return err
+	if writeKey {
+		keyDER, err := x509.MarshalPKCS8PrivateKey(priv)
+		if err != nil {
+			return err
+		}
+		if err := atomicWriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+			return err
+		}
 	}
-	if !writeKey {
-		return nil
-	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(priv)
-	if err != nil {
-		return err
-	}
-	return atomicWriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600)
+	return atomicWriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
 }
 
 func atomicWriteFile(path string, data []byte, perm os.FileMode) error {

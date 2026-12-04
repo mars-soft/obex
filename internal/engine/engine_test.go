@@ -111,8 +111,8 @@ func TestEndToEndThreePhaseHotSwapAndAuditChain(t *testing.T) {
 	if _, kid, _, err := updatedKR.Verify(oldTok); err != nil || kid != "k-old" {
 		t.Fatalf("expected in-flight token signed under k-old to verify during grace window: err=%v kid=%s", err, kid)
 	}
-	if updatedKR.Keys[updatedKR.Active].Alg != keyring.AlgEdDSA {
-		t.Fatalf("expected EdDSA active key, got %s", updatedKR.Keys[updatedKR.Active].Alg)
+	if updatedKR.Keys[updatedKR.Active].Alg != keyring.AlgHS256 {
+		t.Fatalf("expected HS256 active key, got %s", updatedKR.Keys[updatedKR.Active].Alg)
 	}
 
 	snap, _ := store.LoadSnapshot()

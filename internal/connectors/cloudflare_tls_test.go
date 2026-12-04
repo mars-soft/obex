@@ -24,7 +24,7 @@ import (
 
 func startLoopbackPQServer(t *testing.T, curves []tls.CurveID) string {
 	t.Helper()
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

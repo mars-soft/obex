@@ -15,6 +15,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request, actor string
 	var req struct {
 		Paths      []string `json:"paths"`
 		Roots      []string `json:"roots"`
+		TLSHosts   []string `json:"tlsHosts"`
 		Host       bool     `json:"host"`
 		Auto       bool     `json:"auto"`
 		FleetFiles []string `json:"fleetFiles"`
@@ -22,7 +23,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request, actor string
 	_ = json.Unmarshal(body, &req)
 	var found []inventory.Asset
 	sandboxDirs := s.getSandboxRepos()
-	isFullAuto := req.Auto || (len(req.Paths) == 0 && len(req.FleetFiles) == 0 && !req.Host)
+	isFullAuto := req.Auto || (len(req.Paths) == 0 && len(req.FleetFiles) == 0 && len(req.TLSHosts) == 0 && !req.Host)
 	if len(sandboxDirs) > 0 {
 		isFullAuto = true
 		for _, dir := range sandboxDirs {
@@ -38,6 +39,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request, actor string
 		defer cancel()
 		da, _, err := scanner.AutoDiscover(scanCtx, scanner.DiscoverOptions{
 			WorkspaceRoots: req.Roots,
+			TLSHosts:       req.TLSHosts,
 			IncludeHost:    true,
 			IncludeSSH:     true,
 			IncludeTailnet: true,
@@ -71,6 +73,11 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request, actor string
 			if fa, err := scanner.ImportFleetShape(f); err == nil {
 				found = append(found, fa...)
 			}
+		}
+		if len(req.TLSHosts) > 0 {
+			probeCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
+			found = append(found, scanner.ProbeTLSHosts(probeCtx, req.TLSHosts, time.Now().UTC())...)
+			cancel()
 		}
 	}
 

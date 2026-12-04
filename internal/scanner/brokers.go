@@ -115,10 +115,16 @@ func sshKeyAlgFromBlob(blob string) string {
 	switch {
 	case strings.HasPrefix(blob, "ssh-rsa"):
 		return "RSA-2048"
+	case strings.HasPrefix(blob, "ssh-dss"):
+		return "ssh-dss"
 	case strings.HasPrefix(blob, "ssh-ed25519"), strings.HasPrefix(blob, "sk-ssh-ed25519"):
 		return "ssh-ed25519"
-	case strings.HasPrefix(blob, "ecdsa-sha2-nistp256"):
-		return "ECDSA-P256"
+	case strings.HasPrefix(blob, "ecdsa-sha2-nistp256"), strings.HasPrefix(blob, "sk-ecdsa-sha2-nistp256"):
+		return "ecdsa-sha2-nistp256"
+	case strings.HasPrefix(blob, "ecdsa-sha2-nistp384"):
+		return "ecdsa-sha2-nistp384"
+	case strings.HasPrefix(blob, "ecdsa-sha2-nistp521"):
+		return "ecdsa-sha2-nistp521"
 	default:
 		return "ssh-ed25519"
 	}
@@ -199,9 +205,19 @@ func probeCloudflareWith(
 		}
 		edgeCurve := ""
 		edgePQ := false
+		var probed tlsprobe.Result
+		var hasProbe bool
 		if probeFn != nil {
 			pctx, pcancel := context.WithTimeout(tctx, 3*time.Second)
 			if res, perr := probeFn(pctx, z.Name); perr == nil {
+				if res.Host == "" {
+					res.Host = z.Name
+				}
+				if res.HostPort == "" {
+					res.HostPort = z.Name + ":443"
+				}
+				probed = res
+				hasProbe = true
 				edgeCurve = res.CurveName
 				edgePQ = res.IsTLS13 && res.IsPQ
 			}
@@ -256,6 +272,9 @@ func probeCloudflareWith(
 			},
 			LastScannedAt: now,
 		})
+		if hasProbe {
+			out = append(out, assetsFromTLSProbeResult(probed, "broker:cloudflare", "broker:cloudflare", now, false)...)
+		}
 	}
 	return out
 }

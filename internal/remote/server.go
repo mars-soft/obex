@@ -348,9 +348,8 @@ func (s *Server) guard(requireDeviceAuth bool, action string, next func(http.Res
 		} else {
 			devID := strings.TrimSpace(r.Header.Get("X-Obex-Device"))
 			nonce := strings.TrimSpace(r.Header.Get("X-Obex-Nonce"))
-			sig := strings.TrimSpace(r.Header.Get("X-Obex-Signature"))
 			macHdr := strings.TrimSpace(r.Header.Get("X-Obex-Mac"))
-			dev, err := s.auth.VerifySignedRequest(devID, nonce, action, body, sig, macHdr)
+			dev, err := s.auth.VerifySignedRequest(devID, nonce, action, body, macHdr)
 			if err != nil {
 				writeErr(w, http.StatusUnauthorized, err.Error())
 				return

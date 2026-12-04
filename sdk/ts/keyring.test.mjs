@@ -23,14 +23,17 @@ test("AEADKeyring seals, rotates, and rejects tampered AAD", () => {
   assert.throws(() => kr2.open(env2, "wrong-tenant"));
 });
 
-test("SigningKeyring hot-swaps HS256 -> EdDSA -> ES256 and enforces allowedAlgs", () => {
-  const s1 = generateSigningKey("HS256");
+test("SigningKeyring defaults to HS256, hot-swaps HS256 -> EdDSA -> ES384, and rejects ES256", () => {
+  assert.throws(() => generateSigningKey("ES256"), /unsupported signing algorithm/);
+
+  const s1 = generateSigningKey();
+  assert.equal(s1.alg, "HS256");
   const s2 = generateSigningKey("EdDSA");
-  const s3 = generateSigningKey("ES256");
+  const s3 = generateSigningKey("ES384");
 
   const kr = new SigningKeyring({
     active: "s1",
-    allowedAlgs: ["HS256", "EdDSA", "ES256"],
+    allowedAlgs: ["HS256", "EdDSA", "ES384"],
     keys: { s1, s2, s3 },
   });
   const tHS = kr.sign('{"role":"admin"}');
@@ -43,10 +46,10 @@ test("SigningKeyring hot-swaps HS256 -> EdDSA -> ES256 and enforces allowedAlgs"
 
   assert.equal(kr.verify(tHS).alg, "HS256");
   assert.equal(kr.verify(tEd).alg, "EdDSA");
-  assert.equal(kr.verify(tES).alg, "ES256");
+  assert.equal(kr.verify(tES).alg, "ES384");
 
-  kr.allowedAlgs = ["EdDSA", "ES256"];
-  assert.throws(() => kr.verify(tHS), /disallowed by policy/);
+  kr.allowedAlgs = ["HS256"];
+  assert.throws(() => kr.verify(tES), /disallowed by policy/);
 });
 
 test("SigningKeyring supports ML-DSA-65 generate, sign, verify, tamper, and policy", () => {
@@ -105,10 +108,10 @@ test("SigningKeyring rejects algorithm and key-type confusion on sign and verify
     privatePem: mldsa44Pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
     publicPem: mldsa44Pair.publicKey.export({ type: "spki", format: "pem" }).toString(),
   };
-  const p384Pair = generateKeyPairSync("ec", { namedCurve: "P-384" });
-  const p384 = {
-    privatePem: p384Pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-    publicPem: p384Pair.publicKey.export({ type: "spki", format: "pem" }).toString(),
+  const p256Pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const p256 = {
+    privatePem: p256Pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    publicPem: p256Pair.publicKey.export({ type: "spki", format: "pem" }).toString(),
   };
 
   const cases = [
@@ -131,10 +134,10 @@ test("SigningKeyring rejects algorithm and key-type confusion on sign and verify
       pattern: /key type mismatch for EdDSA/,
     },
     {
-      alg: "ES256",
-      entry: { alg: "ES256", privatePem: p384.privatePem, publicPem: p384.publicPem },
-      signFn: (input) => cryptoSign("sha256", input, { key: createPrivateKey(p384.privatePem), dsaEncoding: "ieee-p1363" }),
-      pattern: /key type mismatch for ES256/,
+      alg: "ES384",
+      entry: { alg: "ES384", privatePem: p256.privatePem, publicPem: p256.publicPem },
+      signFn: (input) => cryptoSign("sha384", input, { key: createPrivateKey(p256.privatePem), dsaEncoding: "ieee-p1363" }),
+      pattern: /key type mismatch for ES384/,
     },
   ];
 

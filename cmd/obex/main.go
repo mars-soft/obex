@@ -97,6 +97,7 @@ func resolvedVersion() string {
 func cmdDiscover(stateDir string, args []string) error {
 	fs := flag.NewFlagSet("discover", flag.ExitOnError)
 	roots := fs.String("roots", "", "comma-separated workspace root directories (defaults to ~/Dev, ~/Projects, ~/src)")
+	tlsHosts := fs.String("tls-hosts", "", "comma-separated TLS host[:port] endpoints to inspect for leaf/CA cert and KEX posture")
 	jsonOut := fs.Bool("json", false, "output JSON")
 	_ = fs.Parse(args)
 
@@ -106,6 +107,7 @@ func cmdDiscover(stateDir string, args []string) error {
 	}
 	assets, sum, err := scanner.AutoDiscover(context.Background(), scanner.DiscoverOptions{
 		WorkspaceRoots: splitCSV(*roots),
+		TLSHosts:       splitCSV(*tlsHosts),
 		IncludeHost:    true,
 		IncludeSSH:     true,
 		IncludeTailnet: true,
@@ -134,6 +136,7 @@ func cmdScan(stateDir string, args []string) error {
 	fs := flag.NewFlagSet("scan", flag.ExitOnError)
 	repoList := fs.String("repos", "", "comma-separated repo paths to scan")
 	fleetList := fs.String("fleet", "", "comma-separated fleet-shape.json paths to import")
+	tlsList := fs.String("tls-hosts", "", "comma-separated TLS host[:port] endpoints to inspect")
 	host := fs.Bool("host", true, "scan local host SSH/GPG/Tailscale posture")
 	jsonOut := fs.Bool("json", false, "output JSON")
 	_ = fs.Parse(args)
@@ -163,6 +166,9 @@ func cmdScan(stateDir string, args []string) error {
 			return err
 		}
 		assets = append(assets, fa...)
+	}
+	if hosts := splitCSV(*tlsList); len(hosts) > 0 {
+		assets = append(assets, scanner.ProbeTLSHosts(context.Background(), hosts, time.Now().UTC())...)
 	}
 	snap, err := store.UpsertAssets(assets)
 	if err != nil {

@@ -88,7 +88,7 @@ func TestMLDSA65RotationAndPolicyBanning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	es, err := GenerateSigningKey(AlgES256)
+	es, err := GenerateSigningKey(AlgES384)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestMLDSA65RotationAndPolicyBanning(t *testing.T) {
 		alg string
 	}{
 		{tokEd, AlgEdDSA},
-		{tokES, AlgES256},
+		{tokES, AlgES384},
 		{tokPQ, AlgMLDSA65},
 	} {
 		if _, _, gotAlg, err := kr.Verify(tc.tok); err != nil || gotAlg != tc.alg {
@@ -146,7 +146,7 @@ func TestMLDSA65RotationAndPolicyBanning(t *testing.T) {
 		t.Fatalf("expected EdDSA banned, got %v", err)
 	}
 	if _, _, _, err := kr.Verify(tokES); !errors.Is(err, ErrAlgorithmBanned) {
-		t.Fatalf("expected ES256 banned, got %v", err)
+		t.Fatalf("expected ES384 banned, got %v", err)
 	}
 	if _, _, gotAlg, err := kr.Verify(tokPQ); err != nil || gotAlg != AlgMLDSA65 {
 		t.Fatalf("expected ML-DSA-65 allowed, got alg=%s err=%v", gotAlg, err)

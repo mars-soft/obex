@@ -3,20 +3,19 @@ package remote
 import (
 	"bufio"
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
+	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,22 +71,17 @@ func TestDirectPQTLSNoncePipelineAndSSEReplay(t *testing.T) {
 	parsed, _ := url.Parse(pairURI)
 	token := parsed.Query().Get("token")
 
-	devPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	pubDER, _ := x509.MarshalPKIXPublicKey(&devPriv.PublicKey)
-	pubPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
-
-	pairBody, _ := json.Marshal(map[string]string{
-		"token": token, "deviceId": "phone-1", "name": "Test Phone", "alg": "ES256", "publicPem": pubPEM,
-	})
-	pairResp, err := goodClient.Post(baseURL+"/api/v1/pair/complete", "application/json", bytes.NewReader(pairBody))
-	if err != nil || pairResp.StatusCode != http.StatusOK {
-		t.Fatalf("device pairing failed: status=%v err=%v", pairResp.StatusCode, err)
+	pairResp, _, _ := postHS256PairComplete(t, ln.Addr().String(), pinned.SPKIPinHex, token, "phone-1", "Test Phone")
+	if pairResp.StatusCode != http.StatusOK {
+		t.Fatalf("device pairing failed: status=%v", pairResp.StatusCode)
 	}
 	pipelinedNonce := pairResp.Header.Get("X-Obex-Next-Nonce")
 	pairResp.Body.Close()
 	if pipelinedNonce == "" {
 		t.Fatal("expected X-Obex-Next-Nonce header from pair/complete")
 	}
+
+	macKey := DeriveDeviceMACKey(token, "phone-1")
 
 	unsignedResp, err := goodClient.Post(baseURL+"/api/v1/plan", "application/json", bytes.NewReader([]byte(`{}`)))
 	if err != nil || unsignedResp.StatusCode != http.StatusUnauthorized {
@@ -96,12 +90,12 @@ func TestDirectPQTLSNoncePipelineAndSSEReplay(t *testing.T) {
 	unsignedResp.Body.Close()
 
 	selBody := []byte(`{"profile":"rsa-evict-2026"}`)
-	sig := signES256(t, devPriv, CanonicalCommandPayload("profile_select", pipelinedNonce, selBody))
+	mac := ComputeCommandMAC(macKey, "profile_select", pipelinedNonce, selBody)
 	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/v1/profile/select", bytes.NewReader(selBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Obex-Device", "phone-1")
 	req.Header.Set("X-Obex-Nonce", pipelinedNonce)
-	req.Header.Set("X-Obex-Signature", sig)
+	req.Header.Set("X-Obex-Mac", mac)
 
 	t0 := time.Now()
 	selResp, err := goodClient.Do(req)
@@ -118,22 +112,21 @@ func TestDirectPQTLSNoncePipelineAndSSEReplay(t *testing.T) {
 	replayReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/v1/profile/select", bytes.NewReader(selBody))
 	replayReq.Header.Set("X-Obex-Device", "phone-1")
 	replayReq.Header.Set("X-Obex-Nonce", pipelinedNonce)
-	replayReq.Header.Set("X-Obex-Signature", sig)
+	replayReq.Header.Set("X-Obex-Mac", mac)
 	replayResp, err := goodClient.Do(replayReq)
 	if err != nil || replayResp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected replayed nonce 401, got %v err=%v", replayResp.StatusCode, err)
 	}
 	replayResp.Body.Close()
 
-	// Verify SSE replay order: publish a phase event while disconnected, then reconnect with Last-Event-ID.
 	beforeSeq := srv.hub.CurrentSeq()
 	srv.hub.Publish("swap_phase", map[string]string{"phase": "stage", "assetName": "demo-key"})
 
-	streamSig := signES256(t, devPriv, CanonicalCommandPayload("stream", nextNonce, nil))
+	streamMac := ComputeCommandMAC(macKey, "stream", nextNonce, nil)
 	streamReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/v1/stream", nil)
 	streamReq.Header.Set("X-Obex-Device", "phone-1")
 	streamReq.Header.Set("X-Obex-Nonce", nextNonce)
-	streamReq.Header.Set("X-Obex-Signature", streamSig)
+	streamReq.Header.Set("X-Obex-Mac", streamMac)
 	streamReq.Header.Set("Last-Event-ID", jsonNumber(beforeSeq))
 	streamResp, err := goodClient.Do(streamReq)
 	if err != nil || streamResp.StatusCode != http.StatusOK {
@@ -320,17 +313,43 @@ func jsonNumber(n int64) string {
 	return string(b)
 }
 
-func signES256(t *testing.T, priv *ecdsa.PrivateKey, msg []byte) string {
+func postHS256PairComplete(t *testing.T, addr, pinHex, token, deviceID, name string) (*http.Response, []byte, string) {
 	t.Helper()
-	digest := sha256.Sum256(msg)
-	r, s, err := ecdsa.Sign(rand.Reader, priv, digest[:])
+	tlsCfg := PinnedClientTLSConfig(pinHex)
+	rawConn, err := (&tls.Dialer{Config: tlsCfg}).DialContext(context.Background(), "tcp", addr)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("dial pair tls: %v", err)
 	}
-	raw := make([]byte, 64)
-	r.FillBytes(raw[:32])
-	s.FillBytes(raw[32:])
-	return base64.RawURLEncoding.EncodeToString(raw)
+	tlsConn := rawConn.(*tls.Conn)
+	cs := tlsConn.ConnectionState()
+	ekm, err := ExportTLSChannelBinding(&cs)
+	if err != nil {
+		t.Fatalf("export ekm: %v", err)
+	}
+	macKey := DeriveDeviceMACKey(token, deviceID)
+	body, _ := json.Marshal(map[string]string{
+		"tokenId":    ComputePairingTokenID(token),
+		"tokenProof": ComputePairingProof(macKey, deviceID, DeviceAlgHS256, "", ekm),
+		"deviceId":   deviceID,
+		"name":       name,
+		"alg":        DeviceAlgHS256,
+	})
+	var once sync.Once
+	tr := &http.Transport{
+		DisableKeepAlives: true,
+		DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
+			var c net.Conn
+			once.Do(func() { c = tlsConn })
+			return c, nil
+		},
+	}
+	c := &http.Client{Transport: tr}
+	resp, err := c.Post("https://"+addr+"/api/v1/pair/complete", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("post pair/complete: %v", err)
+	}
+	respBody, _ := io.ReadAll(resp.Body)
+	return resp, respBody, ekm
 }
 
 func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
@@ -373,42 +392,41 @@ func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
 
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: PinnedClientTLSConfig(pinned.SPKIPinHex)}}
 
-	_, tokenHybrid, err := auth.CreatePairingURI("127.0.0.1:9443", pinned.SPKIPinHex, time.Minute)
+	_, tokenHS, err := auth.CreatePairingURI("127.0.0.1:9443", pinned.SPKIPinHex, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rawTok, err := base64.RawURLEncoding.DecodeString(tokenHybrid); err != nil || len(rawTok) != 32 {
+	if rawTok, err := base64.RawURLEncoding.DecodeString(tokenHS); err != nil || len(rawTok) != 32 {
 		t.Fatalf("expected 32-byte pairing token, got len=%d err=%v", len(rawTok), err)
 	}
 
-	devPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	pubDER, _ := x509.MarshalPKIXPublicKey(&devPriv.PublicKey)
-	pubPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
-
-	pairBody, _ := json.Marshal(map[string]string{
-		"token": tokenHybrid, "deviceId": "hybrid-1", "name": "Hybrid Phone", "alg": "ES256+HS256", "publicPem": pubPEM,
+	rawBody, _ := json.Marshal(map[string]string{
+		"token": tokenHS, "deviceId": "raw-1", "name": "Raw", "alg": "HS256",
 	})
-	pairResp, err := client.Post(baseURL+"/api/v1/pair/complete", "application/json", bytes.NewReader(pairBody))
-	if err != nil || pairResp.StatusCode != http.StatusOK {
-		t.Fatalf("hybrid pairing failed: status=%v err=%v", pairResp.StatusCode, err)
+	rawResp, err := client.Post(baseURL+"/api/v1/pair/complete", "application/json", bytes.NewReader(rawBody))
+	if err != nil || rawResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected raw token pairing 401, got status=%v err=%v", rawResp.StatusCode, err)
 	}
-	pairRespBody, _ := io.ReadAll(pairResp.Body)
+	rawResp.Body.Close()
+
+	pairResp, pairRespBody, pairEkm := postHS256PairComplete(t, ln.Addr().String(), pinned.SPKIPinHex, tokenHS, "hs-phone-1", "HS256 Phone")
 	pairResp.Body.Close()
+	if pairResp.StatusCode != http.StatusOK {
+		t.Fatalf("HS256 pairing failed: status=%v body=%s", pairResp.StatusCode, pairRespBody)
+	}
 	if strings.Contains(string(pairRespBody), "macKeyB64") {
 		t.Fatalf("pair/complete leaked macKeyB64: %s", pairRespBody)
 	}
-
-	pairEkm, err := ExportTLSChannelBinding(pairResp.TLS)
-	if err != nil || len(pairEkm) != 64 {
-		t.Fatalf("expected 64-char hex TLS EKM, got %q err=%v", pairEkm, err)
+	if len(pairEkm) != 64 {
+		t.Fatalf("expected 64-char hex TLS EKM, got %q", pairEkm)
 	}
 	nonce := pairResp.Header.Get("X-Obex-Next-Nonce")
-	macKey := DeriveDeviceMACKey(tokenHybrid, "hybrid-1")
-	wantPairAck := ComputePairingAckMAC(macKey, "hybrid-1", nonce, pairEkm)
+	macKey := DeriveDeviceMACKey(tokenHS, "hs-phone-1")
+	wantPairAck := ComputePairingAckMAC(macKey, "hs-phone-1", nonce, pairEkm)
 	if got := pairResp.Header.Get("X-Obex-Server-Mac"); got != wantPairAck {
 		t.Fatalf("pair ack MAC mismatch: got %q want %q", got, wantPairAck)
 	}
-	if ComputePairingAckMAC(macKey, "hybrid-1", "tampered-nonce", pairEkm) == wantPairAck {
+	if ComputePairingAckMAC(macKey, "hs-phone-1", "tampered-nonce", pairEkm) == wantPairAck {
 		t.Fatal("expected tampered nextNonce to change pairing ack MAC")
 	}
 
@@ -425,9 +443,8 @@ func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
 	selBody := []byte(`{"profile":"rsa-evict-2026"}`)
 	missingMacReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/v1/profile/select", bytes.NewReader(selBody))
 	missingMacReq.Header.Set("Content-Type", "application/json")
-	missingMacReq.Header.Set("X-Obex-Device", "hybrid-1")
+	missingMacReq.Header.Set("X-Obex-Device", "hs-phone-1")
 	missingMacReq.Header.Set("X-Obex-Nonce", nonce)
-	missingMacReq.Header.Set("X-Obex-Signature", signES256(t, devPriv, CanonicalCommandPayload("profile_select", nonce, selBody)))
 	missingMacResp, err := client.Do(missingMacReq)
 	if err != nil || missingMacResp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected missing X-Obex-Mac 401, got status=%v err=%v", missingMacResp.StatusCode, err)
@@ -440,9 +457,8 @@ func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
 	}
 	badReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/v1/profile/select", bytes.NewReader(selBody))
 	badReq.Header.Set("Content-Type", "application/json")
-	badReq.Header.Set("X-Obex-Device", "hybrid-1")
+	badReq.Header.Set("X-Obex-Device", "hs-phone-1")
 	badReq.Header.Set("X-Obex-Nonce", nonceBadMac)
-	badReq.Header.Set("X-Obex-Signature", signES256(t, devPriv, CanonicalCommandPayload("profile_select", nonceBadMac, selBody)))
 	badReq.Header.Set("X-Obex-Mac", base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 32)))
 	badResp, err := client.Do(badReq)
 	if err != nil || badResp.StatusCode != http.StatusUnauthorized {
@@ -456,13 +472,12 @@ func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
 	}
 	okReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/v1/profile/select", bytes.NewReader(selBody))
 	okReq.Header.Set("Content-Type", "application/json")
-	okReq.Header.Set("X-Obex-Device", "hybrid-1")
+	okReq.Header.Set("X-Obex-Device", "hs-phone-1")
 	okReq.Header.Set("X-Obex-Nonce", nonce2)
-	okReq.Header.Set("X-Obex-Signature", signES256(t, devPriv, CanonicalCommandPayload("profile_select", nonce2, selBody)))
 	okReq.Header.Set("X-Obex-Mac", ComputeCommandMAC(macKey, "profile_select", nonce2, selBody))
 	okResp, err := client.Do(okReq)
 	if err != nil || okResp.StatusCode != http.StatusOK {
-		t.Fatalf("hybrid command failed: status=%v err=%v", okResp.StatusCode, err)
+		t.Fatalf("HS256 command failed: status=%v err=%v", okResp.StatusCode, err)
 	}
 	okRespBody, _ := io.ReadAll(okResp.Body)
 	okResp.Body.Close()
@@ -485,13 +500,12 @@ func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
 	}
 
 	streamReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/v1/stream", nil)
-	streamReq.Header.Set("X-Obex-Device", "hybrid-1")
+	streamReq.Header.Set("X-Obex-Device", "hs-phone-1")
 	streamReq.Header.Set("X-Obex-Nonce", nonceStream)
-	streamReq.Header.Set("X-Obex-Signature", signES256(t, devPriv, CanonicalCommandPayload("stream", nonceStream, nil)))
 	streamReq.Header.Set("X-Obex-Mac", ComputeCommandMAC(macKey, "stream", nonceStream, nil))
 	streamResp, err := client.Do(streamReq)
 	if err != nil || streamResp.StatusCode != http.StatusOK {
-		t.Fatalf("hybrid stream failed: status=%v err=%v", streamResp.StatusCode, err)
+		t.Fatalf("HS256 stream failed: status=%v err=%v", streamResp.StatusCode, err)
 	}
 	streamEkm, err := ExportTLSChannelBinding(streamResp.TLS)
 	if err != nil || len(streamEkm) != 64 {
@@ -510,25 +524,14 @@ func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
 		t.Fatal("domain separation must prevent s2c-stream reflection into client command MAC")
 	}
 
-	_, tokenHS, err := auth.CreatePairingURI("127.0.0.1:9443", pinned.SPKIPinHex, time.Minute)
+	stNonce, _, err := auth.IssueChallenge()
 	if err != nil {
 		t.Fatal(err)
 	}
-	hsPairBody, _ := json.Marshal(map[string]string{
-		"token": tokenHS, "deviceId": "hs-1", "name": "HS Device", "alg": "HS256",
-	})
-	hsResp, err := client.Post(baseURL+"/api/v1/pair/complete", "application/json", bytes.NewReader(hsPairBody))
-	if err != nil || hsResp.StatusCode != http.StatusOK {
-		t.Fatalf("HS256 pairing failed: status=%v err=%v", hsResp.StatusCode, err)
-	}
-	hsNonce := hsResp.Header.Get("X-Obex-Next-Nonce")
-	hsResp.Body.Close()
-
-	hsKey := DeriveDeviceMACKey(tokenHS, "hs-1")
 	stReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/v1/state", nil)
-	stReq.Header.Set("X-Obex-Device", "hs-1")
-	stReq.Header.Set("X-Obex-Nonce", hsNonce)
-	stReq.Header.Set("X-Obex-Signature", ComputeCommandMAC(hsKey, "state", hsNonce, nil))
+	stReq.Header.Set("X-Obex-Device", "hs-phone-1")
+	stReq.Header.Set("X-Obex-Nonce", stNonce)
+	stReq.Header.Set("X-Obex-Mac", ComputeCommandMAC(macKey, "state", stNonce, nil))
 	stResp, err := client.Do(stReq)
 	if err != nil || stResp.StatusCode != http.StatusOK {
 		t.Fatalf("HS256 state failed: status=%v err=%v", stResp.StatusCode, err)
@@ -544,23 +547,8 @@ func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
 	if err := json.Unmarshal(stBody, &stObj); err != nil {
 		t.Fatal(err)
 	}
-	if len(stObj.Devices) != 2 || !stObj.Devices[0].PQAuth || !stObj.Devices[1].PQAuth {
-		t.Fatalf("expected pqAuth=true for both devices, got %+v", stObj.Devices)
-	}
-
-	_, tokenLegacy, _ := auth.CreatePairingURI("127.0.0.1:9443", pinned.SPKIPinHex, time.Minute)
-	if _, err := auth.CompletePairing(tokenLegacy, "legacy-1", "Legacy", "ES256", pubPEM); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("OBEX_REQUIRE_PQ_AUTH", "1")
-	_, tokenLegacyBlocked, _ := auth.CreatePairingURI("127.0.0.1:9443", pinned.SPKIPinHex, time.Minute)
-	if _, err := auth.CompletePairing(tokenLegacyBlocked, "legacy-2", "Legacy 2", "ES256", pubPEM); err == nil || !strings.Contains(err.Error(), "PQ device auth required") {
-		t.Fatalf("expected OBEX_REQUIRE_PQ_AUTH=1 to reject classical pairing, got %v", err)
-	}
-	legNonce, _, _ := auth.IssueChallenge()
-	legSig := signES256(t, devPriv, CanonicalCommandPayload("state", legNonce, nil))
-	if _, err := auth.VerifySignedRequest("legacy-1", legNonce, "state", nil, legSig, ""); err == nil || !strings.Contains(err.Error(), "PQ device auth required") {
-		t.Fatalf("expected OBEX_REQUIRE_PQ_AUTH=1 to reject legacy device, got %v", err)
+	if len(stObj.Devices) != 1 || !stObj.Devices[0].PQAuth || stObj.Devices[0].Alg != DeviceAlgHS256 {
+		t.Fatalf("expected single HS256 pqAuth=true device, got %+v", stObj.Devices)
 	}
 }
 
@@ -570,9 +558,6 @@ func TestPairingProofHygieneChallengePruningAndVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	devPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	pubDER, _ := x509.MarshalPKIXPublicKey(&devPriv.PublicKey)
-	pubPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
 
 	_, tok, err := auth.CreatePairingURI("127.0.0.1:9443", strings.Repeat("a", 64), time.Minute)
 	if err != nil {
@@ -582,11 +567,16 @@ func TestPairingProofHygieneChallengePruningAndVectors(t *testing.T) {
 	macKey := DeriveDeviceMACKey(tok, "proof-dev")
 	tokID := ComputePairingTokenID(tok)
 
-	if _, err := auth.CompletePairingWithProof("", tokID, "bad-proof", "proof-dev", "Phone", "ES256+HS256", pubPEM, ekm); err == nil {
+	for _, badAlg := range []string{"ES256", "EdDSA", "ES256+HS256"} {
+		if _, err := auth.CompletePairingWithProof(tokID, "bad", "proof-dev", "Phone", badAlg, ekm); err == nil {
+			t.Fatalf("expected non-HS256 algorithm %q to fail", badAlg)
+		}
+	}
+	if _, err := auth.CompletePairingWithProof(tokID, "bad-proof", "proof-dev", "Phone", DeviceAlgHS256, ekm); err == nil {
 		t.Fatal("expected bad tokenProof to fail")
 	}
-	goodProof := ComputePairingProof(macKey, "proof-dev", "ES256+HS256", pubPEM, ekm)
-	dev, err := auth.CompletePairingWithProof("", tokID, goodProof, "proof-dev", "Phone", "ES256+HS256", pubPEM, ekm)
+	goodProof := ComputePairingProof(macKey, "proof-dev", DeviceAlgHS256, "", ekm)
+	dev, err := auth.CompletePairingWithProof(tokID, goodProof, "proof-dev", "Phone", DeviceAlgHS256, ekm)
 	if err != nil {
 		t.Fatalf("proof pairing failed: %v", err)
 	}
@@ -597,12 +587,20 @@ func TestPairingProofHygieneChallengePruningAndVectors(t *testing.T) {
 	if strings.Contains(string(marshaled), "macKeyB64") || strings.Contains(string(marshaled), dev.MACKeyB64) {
 		t.Fatalf("EnrolledDevice JSON marshaling leaked MACKeyB64: %s", marshaled)
 	}
+
+	legacyDisk := `[{"id":"old-es","name":"Legacy","alg":"ES256","publicPem":"x"},{"id":"proof-dev","name":"Phone","alg":"HS256","macKeyB64":"` + dev.MACKeyB64 + `"}]`
+	if err := os.WriteFile(filepath.Join(dir, "devices.json"), []byte(legacyDisk), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	reloaded, err := OpenDeviceAuth(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, leaked := reloaded.devices["old-es"]; leaked {
+		t.Fatal("expected legacy ES256 device to be dropped on clean break reload")
+	}
 	if reloaded.devices["proof-dev"].MACKeyB64 != dev.MACKeyB64 {
-		t.Fatal("expected devices.json reload to preserve MACKeyB64")
+		t.Fatal("expected devices.json reload to preserve HS256 MACKeyB64")
 	}
 
 	auth.mu.Lock()
@@ -634,14 +632,13 @@ func TestPairingProofHygieneChallengePruningAndVectors(t *testing.T) {
 	vecEkm := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	vecNonce := "nonce-1234567890abcdef"
 	vecNext := "next-1234567890abcdef"
-	vecPub := "-----BEGIN PUBLIC KEY-----\nTEST\n-----END PUBLIC KEY-----\n"
 	if got := base64.RawURLEncoding.EncodeToString(vecKey); got != "x6FqXJSuiRtRhKdAaCUAGfT0wdGLWHwcbuCqlxtuyRk" {
 		t.Fatalf("vec key mismatch: %s", got)
 	}
 	if got := ComputePairingTokenID("test-token-256"); got != "93bc1651c2b1be50d78e2d58d0888c89121bdf9604796d4a4156e9f6cb80b845" {
 		t.Fatalf("vec tokId mismatch: %s", got)
 	}
-	if got := ComputePairingProof(vecKey, "dev-1", "ES256+HS256", vecPub, vecEkm); got != "9fRPTEzOxi3AUm1JCj5alK0maede2z1Ci8krT1GBbqs" {
+	if got := ComputePairingProof(vecKey, "dev-1", DeviceAlgHS256, "", vecEkm); got != "tXq7RCtZwBPjOiA-OrVUtD5TXn8mmwUtrzKrVxJqaKY" {
 		t.Fatalf("vec c2sPair mismatch: %s", got)
 	}
 	if got := ComputePairingAckMAC(vecKey, "dev-1", vecNext, vecEkm); got != "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM" {

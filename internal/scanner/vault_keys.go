@@ -251,10 +251,10 @@ func classifyProvisionedCryptoKey(upper, project string) (cryptoKeySpec, bool) {
 		}, true
 	case strings.Contains(upper, "APNS_KEY") || strings.Contains(upper, "APPLE_REVOCATION"):
 		return cryptoKeySpec{
-			slot: "sign.software", alg: "ES256", readiness: inventory.ReadinessNeedsRefactor,
+			slot: "sign.software", alg: "ES256", readiness: inventory.ReadinessVendorLocked,
 			rotation: "guided", issuer: "Apple", connector: "1password",
 			purpose: "Apple ECDSA P-256 signing key",
-			impact:  "Generate replacement P8 key in Apple Developer portal and update Doppler " + project + ".",
+			impact:  "Apple mandates ECDSA P-256 (ES256); generate replacement P8 key in Apple Developer portal and update Doppler " + project + ".",
 		}, true
 	case strings.Contains(upper, "AGE_PRIVATE_KEY"):
 		return cryptoKeySpec{
@@ -427,9 +427,9 @@ func classifyOnePasswordTitle(title, cat string) (cryptoKeySpec, bool) {
 		}, true
 	case strings.Contains(l, "apns") && strings.Contains(l, "key"):
 		return cryptoKeySpec{
-			slot: "sign.software", alg: "ES256", readiness: inventory.ReadinessNeedsRefactor,
-			rotation: "guided", issuer: "Apple", purpose: "Apple Push Notification (APNs) ECDSA key",
-			impact: "Create new APNs P8 key in Apple Developer portal and update apps.",
+			slot: "sign.software", alg: "ES256", readiness: inventory.ReadinessVendorLocked,
+			rotation: "guided", issuer: "Apple", purpose: "Apple Push Notification (APNs) ECDSA P-256 key",
+			impact: "Apple mandates ECDSA P-256 (ES256); create new APNs P8 key in Apple Developer portal and update apps.",
 		}, true
 	case strings.Contains(l, "wireguard") && strings.Contains(l, "key"):
 		return cryptoKeySpec{

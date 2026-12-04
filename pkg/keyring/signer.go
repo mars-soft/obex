@@ -24,7 +24,6 @@ const (
 	AlgHS384   = "HS384"
 	AlgHS512   = "HS512"
 	AlgEdDSA   = "EdDSA"
-	AlgES256   = "ES256"
 	AlgES384   = "ES384"
 	AlgMLDSA65 = "ML-DSA-65"
 	AlgMLDSA87 = "ML-DSA-87"
@@ -83,8 +82,6 @@ func GenerateSigningKey(alg string) (SigningKeyEntry, error) {
 			PrivatePEM: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privDER})),
 			PublicPEM:  string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})),
 		}, nil
-	case AlgES256:
-		return generateECDSAKey(AlgES256, elliptic.P256())
 	case AlgES384:
 		return generateECDSAKey(AlgES384, elliptic.P384())
 	case AlgMLDSA65:
@@ -146,7 +143,7 @@ func ParseSigningKeyring(data []byte) (*SigningKeyring, error) {
 func (k *SigningKeyring) isAllowed(alg string) bool {
 	if len(k.AllowedAlgs) == 0 {
 		switch alg {
-		case AlgHS256, AlgHS384, AlgHS512, AlgEdDSA, AlgES256, AlgES384, AlgMLDSA65, AlgMLDSA87:
+		case AlgHS256, AlgHS384, AlgHS512, AlgEdDSA, AlgES384, AlgMLDSA65, AlgMLDSA87:
 			return true
 		default:
 			return false
@@ -306,9 +303,6 @@ func signBytes(entry SigningKeyEntry, msg []byte) ([]byte, error) {
 			return nil, errors.New("obex: key is not Ed25519")
 		}
 		return ed25519.Sign(priv, msg), nil
-	case AlgES256:
-		digest := sha256.Sum256(msg)
-		return signECDSA(entry.PrivatePEM, elliptic.P256(), digest[:], 32)
 	case AlgES384:
 		digest := sha512.Sum384(msg)
 		return signECDSA(entry.PrivatePEM, elliptic.P384(), digest[:], 48)
@@ -349,9 +343,6 @@ func verifyBytes(entry SigningKeyEntry, msg, sig []byte) error {
 			return ErrInvalidSignature
 		}
 		return nil
-	case AlgES256:
-		digest := sha256.Sum256(msg)
-		return verifyECDSA(entry.PublicPEM, elliptic.P256(), digest[:], sig, 32)
 	case AlgES384:
 		digest := sha512.Sum384(msg)
 		return verifyECDSA(entry.PublicPEM, elliptic.P384(), digest[:], sig, 48)

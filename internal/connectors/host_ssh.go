@@ -17,8 +17,6 @@ func resolveSSHKeygenArgs(targetAlg string) (string, []string, error) {
 	switch strings.ToLower(strings.TrimSpace(targetAlg)) {
 	case "ssh-ed25519", "ed25519":
 		return "ed25519", []string{"-t", "ed25519"}, nil
-	case "ecdsa-sha2-nistp256", "ecdsa":
-		return "ecdsa", []string{"-t", "ecdsa", "-b", "256"}, nil
 	case "ecdsa-sha2-nistp384":
 		return "ecdsa", []string{"-t", "ecdsa", "-b", "384"}, nil
 	case "ecdsa-sha2-nistp521":
@@ -26,7 +24,7 @@ func resolveSSHKeygenArgs(targetAlg string) (string, []string, error) {
 	case "ml-dsa-65-ssh":
 		return "", nil, fmt.Errorf("obex: host-ssh does not support generating %q keys via OpenSSH ssh-keygen", targetAlg)
 	default:
-		return "", nil, fmt.Errorf("obex: host-ssh unsupported target algorithm %q (supported: ssh-ed25519, ecdsa-sha2-nistp256, ecdsa-sha2-nistp384, ecdsa-sha2-nistp521)", targetAlg)
+		return "", nil, fmt.Errorf("obex: host-ssh unsupported target algorithm %q (supported: ssh-ed25519, ecdsa-sha2-nistp384, ecdsa-sha2-nistp521)", targetAlg)
 	}
 }
 
@@ -99,10 +97,9 @@ func (c *SSHHostConnector) Rollback(_ context.Context, req SwapRequest, staged P
 func RenderHardenedSSHDConfig() string {
 	return strings.Join([]string{
 		"HostKey /etc/ssh/ssh_host_ed25519_key",
-		"HostKey /etc/ssh/ssh_host_ecdsa_key",
 		"KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com",
-		"PubkeyAcceptedAlgorithms ssh-ed25519,sk-ssh-ed25519@openssh.com,ecdsa-sha2-nistp256,sk-ecdsa-sha2-nistp256@openssh.com",
-		"HostKeyAlgorithms ssh-ed25519,ecdsa-sha2-nistp256",
+		"PubkeyAcceptedAlgorithms ssh-ed25519,sk-ssh-ed25519@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521",
+		"HostKeyAlgorithms ssh-ed25519,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521",
 		"PasswordAuthentication no",
 		"",
 	}, "\n")

@@ -9,7 +9,7 @@ export interface AEADKeyringSpec {
   keys: Record<string, AEADKeyEntry>;
 }
 
-export type SigningAlg = "HS256" | "EdDSA" | "ES256" | "ML-DSA-65";
+export type SigningAlg = "HS256" | "HS384" | "HS512" | "EdDSA" | "ES384" | "ML-DSA-65";
 
 export interface SigningKeyEntry {
   alg: SigningAlg;
