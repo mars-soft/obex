@@ -69,6 +69,7 @@ make_fixture_repo() {
   cp "$DOCS_SYNC" "$dir/scripts/check-docs-sync.sh"
   chmod +x "$dir/scripts/check-docs-sync.sh"
   cp "$ROOT/README.md" "$dir/README.md"
+  cp "$ROOT/SECURITY.md" "$dir/SECURITY.md"
   cp "$ROOT/CHANGELOG.md" "$dir/CHANGELOG.md"
   cp "$ROOT/skills/obex-break-glass/SKILL.md" "$dir/skills/obex-break-glass/SKILL.md"
   cp "$ROOT/skills/obex-migrate/SKILL.md" "$dir/skills/obex-migrate/SKILL.md"
@@ -201,6 +202,14 @@ CUR_VER="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)
 printf '# Changelog\n\n## [v%s] - 2026-12-04\n\n## Unreleased\n- should not leak\n' "$CUR_VER" > "$FIXTURE_NOTES/CHANGELOG.md"
 assert_fails_matching "check-docs-sync rejects empty CHANGELOG section before non-bracket ## heading" 'section for v' \
   env OBEX_CHECK_CHANGED_FILES=scripts/check-docs-sync.sh bash "$FIXTURE_NOTES/scripts/check-docs-sync.sh"
+
+FIXTURE_STALE="$TMP_ROOT/repo-stale"
+REMOTE_STALE="$TMP_ROOT/origin-stale.git"
+make_fixture_repo "$FIXTURE_STALE" "$REMOTE_STALE" annotated
+DEPRECATED_AUTH_LABEL="ES""256+HS256"
+printf '\nLegacy %s note\n' "$DEPRECATED_AUTH_LABEL" >> "$FIXTURE_STALE/SECURITY.md"
+assert_fails_matching "check-docs-sync rejects deprecated hybrid auth copy in SECURITY.md" "$DEPRECATED_AUTH_LABEL" \
+  env OBEX_CHECK_CHANGED_FILES=scripts/check-docs-sync.sh bash "$FIXTURE_STALE/scripts/check-docs-sync.sh"
 
 REASON_FILE="$TMP_ROOT/merge-reason.txt"
 TIP_SHA="$(git -C "$FIXTURE" rev-parse HEAD)"

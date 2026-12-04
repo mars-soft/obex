@@ -43,12 +43,12 @@ Run `obex helper init` once in the repository's shared crypto/lib directory:
 obex helper init --lang ts --dir src/lib --name app-crypto --env OBEX_KEYRING_JSON --with-keyring --alg EdDSA --retire-policy ttl --ttl 1h
 ```
 Supported languages: `--lang ts` (`obex-crypto.ts`), `--lang go` (`obex_crypto.go`), `--lang py` (`obex_crypto.py`).
-- Supported standalone helper algorithms: signing (`EdDSA`, `ES256`, `ES384`, `HS256`, `HS384`, `HS512`) and AEAD (`aes-256-gcm`, plus `chacha20-poly1305` for TS/Python); use Go `github.com/mars-soft/obex/pkg/keyring` for `ML-DSA-65`, `ML-DSA-87`, or `xchacha20-poly1305`.
+- Supported standalone helper algorithms: signing (`EdDSA`, `ES384`, `HS256`, `HS384`, `HS512`) and AEAD (`aes-256-gcm`, plus `chacha20-poly1305` for TS/Python); use Go `github.com/mars-soft/obex/pkg/keyring` for `ML-DSA-65`, `ML-DSA-87`, or `xchacha20-poly1305`.
 - Omit `--with-keyring` (along with `--retire-policy` / `--ttl`) when only writing the helper file alongside an existing Doppler/secret-manager keyring, and add `"retirePolicy"` and `"graceSeconds"` directly to that keyring JSON so `obex scan` detects them automatically.
 
 The generated helper:
 - Marks itself with `OBEX_MANAGED_CRYPTO_HELPER` so Obex scans the keyring JSON (`hot-swap` / one-tap Auto) instead of flagging the helper code.
-- Exposes one permanent API (`signToken` / `verifyToken`, `sealData` / `openData`, `needsReencrypt`) regardless of how many keys exist or which algorithm (`EdDSA`, `ES256`, `HS256`, `aes-256-gcm`, or future `ML-DSA-65`) is active.
+- Exposes one permanent API (`signToken` / `verifyToken`, `sealData` / `openData`, `needsReencrypt`) regardless of how many keys exist or which algorithm (`EdDSA`, `ES384`, `HS256`, `aes-256-gcm`, or future `ML-DSA-65`) is active.
 - Reads keyring JSON from `OBEX_KEYRING_JSON` in production (Doppler/env) and falls back to `<name>.obex-keyring.json` locally.
 
 ### Step 3 — Route first-party call sites through the helper safely
@@ -66,4 +66,4 @@ For each first-party file reported under `needs-refactor`:
    - New tokens/ciphertexts are minted with the active key.
    - Tokens/ciphertexts signed or sealed under a previous `kid` still verify/decrypt during the grace window.
 3. Re-run `obex scan --repos . --host=false --json` and confirm first-party `needs-refactor` findings are gone and replaced by `hot-swap` (`Auto`) keyring assets with the right `retirePolicy` and `graceSeconds` metadata.
-4. For ongoing planned rotations, run `obex retire` on a schedule (or after 1× token TTL) to remove expired verify-only keys safely with an Ed25519-signed audit entry, and run `obex retire -confirm-reencrypted` after AEAD DB re-encryption sweeps complete.
+4. For ongoing planned rotations, run `obex retire` on a schedule (or after 1× token TTL) to remove expired verify-only keys safely with an HMAC-SHA256 authenticated audit entry, and run `obex retire -confirm-reencrypted` after AEAD DB re-encryption sweeps complete.

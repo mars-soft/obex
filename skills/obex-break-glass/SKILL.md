@@ -67,4 +67,4 @@ Use this sequence when migrating away from RSA, ECDSA, Ed25519, and classical X2
    - Use `pqc-ssh-kex-hardening` to pin OpenSSH hybrid PQ `KexAlgorithms` (`mlkem768x25519-sha256`, `sntrup761x25519-sha512@openssh.com`) on hosts and clients, validate with `sshd -t`, prune legacy `ssh-rsa` / `ecdsa` keys, and restrict SSH to private tailnet/admin CIDRs.
    - Use `portal-locked-checklist` for vendor-locked RSA/ECC credentials (Apple `.p8`/certs, Google Cloud/Play Console, Android keystores).
 5. **Obex Node <-> Mobile PQ hardening:**
-   Re-pair mobile clients on `v0.2.0+` to enroll `ES256+HS256` mutual HMAC over `X25519MLKEM768`-only TLS 1.3, verify command signing works, then set `OBEX_REQUIRE_PQ_AUTH=1` on the node to reject classical-only pairings and commands.
+   Re-pair mobile clients on `v0.2.7+` to enroll pure 256-bit `HS256` mutual HMAC authentication over `X25519MLKEM768`-only TLS 1.3 with CNSA 1.0 P-384 SPKI pinning (mandatory by default with zero classical fallback), and verify authenticated commands succeed.

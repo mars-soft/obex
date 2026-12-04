@@ -39,14 +39,14 @@ Everyone is worried about RSA and public-key encryption getting cracked — by q
 
 ## Download & Install
 
-Direct downloads for the latest release (**v0.2.6** — see [CHANGELOG.md](CHANGELOG.md) and [All Releases](https://github.com/mars-soft/obex/releases/latest), verify with [`SHA256SUMS`](https://github.com/mars-soft/obex/releases/download/v0.2.6/SHA256SUMS)):
+Direct downloads for the latest release (**v0.2.7** — see [CHANGELOG.md](CHANGELOG.md) and [All Releases](https://github.com/mars-soft/obex/releases/latest), verify with [`SHA256SUMS`](https://github.com/mars-soft/obex/releases/download/v0.2.7/SHA256SUMS)):
 
 | Platform | Direct Download | How to install |
 | --- | --- | --- |
-| **Android (9+)** | [`obex_v0.2.6_android.apk`](https://github.com/mars-soft/obex/releases/download/v0.2.6/obex_v0.2.6_android.apk) *(signed release)* | Download on your phone and tap to install — or track `https://github.com/mars-soft/obex` in [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates. |
-| **iOS (17+)** | [`obex_v0.2.6_ios_unsigned.ipa`](https://github.com/mars-soft/obex/releases/download/v0.2.6/obex_v0.2.6_ios_unsigned.ipa) *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
-| **Linux CLI** | [`linux_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.6/obex_v0.2.6_linux_amd64.tar.gz) · [`linux_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.6/obex_v0.2.6_linux_arm64.tar.gz) | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
-| **macOS CLI** | [`darwin_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.6/obex_v0.2.6_darwin_arm64.tar.gz) *(Apple Silicon)* · [`darwin_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.6/obex_v0.2.6_darwin_amd64.tar.gz) *(Intel)* | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
+| **Android (9+)** | [`obex_v0.2.7_android.apk`](https://github.com/mars-soft/obex/releases/download/v0.2.7/obex_v0.2.7_android.apk) *(signed release)* | Download on your phone and tap to install — or track `https://github.com/mars-soft/obex` in [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates. |
+| **iOS (17+)** | [`obex_v0.2.7_ios_unsigned.ipa`](https://github.com/mars-soft/obex/releases/download/v0.2.7/obex_v0.2.7_ios_unsigned.ipa) *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
+| **Linux CLI** | [`linux_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.7/obex_v0.2.7_linux_amd64.tar.gz) · [`linux_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.7/obex_v0.2.7_linux_arm64.tar.gz) | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
+| **macOS CLI** | [`darwin_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.7/obex_v0.2.7_darwin_arm64.tar.gz) *(Apple Silicon)* · [`darwin_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.7/obex_v0.2.7_darwin_amd64.tar.gz) *(Intel)* | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
 
 ---
 
@@ -111,7 +111,7 @@ obex retire
 # 5. Simulate an active breach: rotate LIVE EdDSA -> HS256 and revoke old keys immediately
 obex swap -profile symmetric-lockdown -dry-run=false
 
-# 6. Verify the Ed25519-signed, SHA-256 hash-chained audit log
+# 6. Verify the HMAC-SHA256 authenticated, SHA-256 hash-chained audit log
 obex audit
 ```
 
@@ -178,7 +178,7 @@ const { payload, keyId, alg } = kr.verify(token);
 
 ## Native iOS & Android Apps
 
-Both mobile apps share one Go 1.26 security core (`pkg/obexcore`, compiled via `gomobile` into `Obexcore.xcframework` and `obexcore.aar`), talk to your node over mandatory post-quantum **TLS 1.3 (`X25519MLKEM768`-only)** with SPKI pinning and hybrid `ES256+HS256` mutual HMAC authentication, and keep your device identity and emergency vendor tokens locked inside hardware keystores.
+Both mobile apps share one Go 1.26 security core (`pkg/obexcore`, compiled via `gomobile` into `Obexcore.xcframework` and `obexcore.aar`), talk to your node over mandatory post-quantum **TLS 1.3 (`X25519MLKEM768`-only)** with CNSA 1.0 P-384 leaf SPKI pinning and pure 256-bit `HS256` mutual HMAC authentication, and keep your device pairing secret and emergency vendor tokens locked inside hardware-backed keystores.
 
 ![Native iOS & Android Apps — Shared Go Core & Hardware Keystore](docs/images/obex-mobile-parity.png)
 
@@ -247,7 +247,7 @@ Built-in profiles cover day-to-day hardening and emergency crypto breaks — or 
 
 | Profile | Protection level | What it enforces |
 | --- | --- | --- |
-| `pq-hybrid-2026` | **Normal** | Upgrades RSA and legacy ciphers to `Ed25519`, `AES-256-GCM`, and post-quantum hybrid TLS (`X25519MLKEM768`). |
+| `pq-hybrid-2026` | **Normal** | Upgrades RSA, ECDSA P-256, and legacy ciphers to `Ed25519`, `AES-256-GCM`, and post-quantum hybrid TLS (`X25519MLKEM768`). |
 | `rsa-evict-2026` | **Replace RSA** | Flags every RSA key and hardcoded RSA call across your fleet for immediate replacement. |
 | `pqc-evict-2026` | **Quantum-ready** | Bans RSA, ECDSA, Ed25519, and classical X25519; migrates signing to NIST FIPS 204 `ML-DSA-65` and key exchange to `X25519MLKEM768`. |
 | `symmetric-lockdown` | **Emergency lockdown** | Last resort: evicts RSA, ECDSA, and Ed25519 into quantum-resistant symmetric `HMAC-256` (`HS256`) and `AES-256-GCM`. |
@@ -269,7 +269,7 @@ obex prompt -profile pq-hybrid-2026 -copy
 ## Building Release Archives & Installers
 
 ```bash
-./scripts/build-release.sh v0.2.6
+./scripts/build-release.sh v0.2.7
 ```
 
 Verifies README/skill label sync, builds stripped `linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm64` CLI archives, builds and verifies the signed Android APK when Android SDK + keystore variables are set, writes `SHA256SUMS`, and prints the full release receipt checklist (CLI, Android APK, iOS IPA, README, playbooks/skill, and website).
