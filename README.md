@@ -29,10 +29,10 @@ Everyone is worried about RSA and public-key encryption getting cracked — by q
 
 | What keeps you up at night | What Obex does in seconds |
 | --- | --- |
-| **"What if RSA or elliptic-curve encryption breaks tomorrow?"** | Switch **Protection level** (**Quantum-ready** or **Emergency lockdown**) right from the home screen. Obex immediately re-plans your fleet and hot-swaps every managed signing key into NIST FIPS 204 `ML-DSA-65` or quantum-resistant symmetric `HMAC-256` (`HS256`) with a signed audit trail. |
+| **"What if RSA or elliptic-curve encryption breaks tomorrow?"** | Switch **Protection level** (**Quantum-ready** or **Emergency lockdown**) right from the home screen. Obex immediately re-plans your fleet and hot-swaps every managed signing key into NIST FIPS 204 `ML-DSA-65` or quantum-resistant symmetric `HMAC-256` (`HS256`) with an HMAC-SHA256 authenticated audit trail. |
 | **"I don't even know where all our keys and weak ciphers live."** | `obex discover` scans local hosts (OpenSSH, GPG, Tailscale), repositories (`*.obex-keyring.json`, `.env` schemas, hardcoded crypto calls), and cloud brokers (including post-quantum `age1pq1` backup keys) — reporting only real, observed assets. |
 | **"Key rotations break production and log everyone out."** | Obex uses an atomic **4-phase hot-swap** (`Stage → Verify canary → Promote → Grace/Retire`). Planned swaps keep old signing keys verify-only for **1× token TTL** and old AEAD keys decrypt-only until DB re-encryption completes (`obex retire` prunes expired keys safely), while breach rotations (`symmetric-lockdown` or `-immediate`) revoke compromised keys immediately. |
-| **"My laptop got stolen or a token leaked and I'm away from my desk."** | Open Obex on your phone, pass Face ID / Biometrics, and open **Emergency kill-switch**. Pre-approved containment playbooks run **directly from your phone** using credentials locked in your phone's Secure Enclave / StrongBox — no server required. |
+| **"My laptop got stolen or a token leaked and I'm away from my desk."** | Open Obex on your phone, pass Face ID / Biometrics, and open **Emergency kill-switch**. Pre-approved containment playbooks run **directly from your phone** using credentials locked in your phone's biometric Keychain / StrongBox — no server required. |
 | **"Hardcoded legacy crypto keeps sneaking back into repos."** | Run `obex check` in CI to fail PRs that reintroduce banned algorithms, and tap **Copy fix list** (`obex prompt`) to copy exact file-and-line remediation instructions for any manual code fix. |
 
 ---
@@ -102,8 +102,8 @@ obex scan -repos "$DEMO/demo-app" -host=false
 # 2. Preview what Normal protection wants to fix (zero disk changes)
 obex swap -profile pq-hybrid-2026
 
-# 3. Planned rotation LIVE: RS256 -> EdDSA (keeps legacy-rsa-1 verify-only for 1h TTL)
-obex swap -profile pq-hybrid-2026 -dry-run=false
+# 3. Planned rotation LIVE: RS256 -> EdDSA (keeps legacy-rsa-1 verify-only for 1h TTL; default target is HS256)
+obex swap -profile pq-hybrid-2026 -alg EdDSA -dry-run=false
 
 # 4. Safe deferred cleanup (keeps keys in grace; removes keys once retireAfter expires)
 obex retire
@@ -247,7 +247,7 @@ Built-in profiles cover day-to-day hardening and emergency crypto breaks — or 
 
 | Profile | Protection level | What it enforces |
 | --- | --- | --- |
-| `pq-hybrid-2026` | **Normal** | Upgrades RSA, ECDSA P-256, and legacy ciphers to `Ed25519`, `AES-256-GCM`, and post-quantum hybrid TLS (`X25519MLKEM768`). |
+| `pq-hybrid-2026` | **Normal** | Upgrades RSA, ECDSA P-256, and legacy ciphers to `HS256`, CNSA 1.0 `ECDSA-P384` TLS, `Ed25519` SSH, `AES-256-GCM`, and post-quantum hybrid TLS (`X25519MLKEM768`). |
 | `rsa-evict-2026` | **Replace RSA** | Flags every RSA key and hardcoded RSA call across your fleet for immediate replacement. |
 | `pqc-evict-2026` | **Quantum-ready** | Bans RSA, ECDSA, Ed25519, and classical X25519; migrates signing to NIST FIPS 204 `ML-DSA-65` and key exchange to `X25519MLKEM768`. |
 | `symmetric-lockdown` | **Emergency lockdown** | Last resort: evicts RSA, ECDSA, and Ed25519 into quantum-resistant symmetric `HMAC-256` (`HS256`) and `AES-256-GCM`. |

@@ -49,7 +49,7 @@ Call **`obex_audit_coverage`** (or CLI `obex playbook audit`). Confirm there are
 3. Exact `credentialRef` tokens to add in **Obex Mobile -> Saved cloud tokens** (with least-privilege scopes from `obex_list_providers`).
 4. Approval commands (`obex playbook approve <id>`) or instruction to tap **Approve & lock on phone** and **Test safely (dry run)** inside **Emergency kill-switch** on the phone.
 
-## Post-Quantum Eviction Workflow (`pqc-evict-2026` / `v0.2.1`)
+## Post-Quantum Eviction Workflow (`pqc-evict-2026` / `v0.2.7+`)
 
 Use this sequence when migrating away from RSA, ECDSA, Ed25519, and classical X25519 under the `pqc-evict-2026` (or `symmetric-lockdown`) profile:
 
