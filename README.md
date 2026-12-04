@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="#download--install">Download (CLI · Android · iOS)</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="#try-it-in-60-seconds">60-Second Demo</a> ·
   <a href="#how-obex-works">How It Works</a> ·
   <a href="SECURITY.md">Security</a> ·
@@ -38,13 +39,14 @@ Everyone is worried about RSA and public-key encryption getting cracked — by q
 
 ## Download & Install
 
-Grab prebuilt binaries directly from [GitHub Releases](https://github.com/mars-soft/obex/releases/latest) and verify against `SHA256SUMS`:
+Direct downloads for the latest release (**v0.2.5** — see [CHANGELOG.md](CHANGELOG.md) and [All Releases](https://github.com/mars-soft/obex/releases/latest), verify with [`SHA256SUMS`](https://github.com/mars-soft/obex/releases/download/v0.2.5/SHA256SUMS)):
 
-| Platform | Package | How to install |
+| Platform | Direct Download | How to install |
 | --- | --- | --- |
-| **Android (9+)** | `obex_v*_android.apk` *(signed release)* | Download on your phone and tap to install — or track `https://github.com/mars-soft/obex` in [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates. |
-| **iOS (17+)** | `obex_v*_ios_unsigned.ipa` *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
-| **Linux / macOS CLI** | `obex_v*_{linux,darwin}_{amd64,arm64}.tar.gz` | Extract the static `obex` binary into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
+| **Android (9+)** | [`obex_v0.2.5_android.apk`](https://github.com/mars-soft/obex/releases/download/v0.2.5/obex_v0.2.5_android.apk) *(signed release)* | Download on your phone and tap to install — or track `https://github.com/mars-soft/obex` in [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates. |
+| **iOS (17+)** | [`obex_v0.2.5_ios_unsigned.ipa`](https://github.com/mars-soft/obex/releases/download/v0.2.5/obex_v0.2.5_ios_unsigned.ipa) *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
+| **Linux CLI** | [`linux_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.5/obex_v0.2.5_linux_amd64.tar.gz) · [`linux_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.5/obex_v0.2.5_linux_arm64.tar.gz) | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
+| **macOS CLI** | [`darwin_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.5/obex_v0.2.5_darwin_arm64.tar.gz) *(Apple Silicon)* · [`darwin_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.5/obex_v0.2.5_darwin_amd64.tar.gz) *(Intel)* | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
 
 ---
 
