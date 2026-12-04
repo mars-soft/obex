@@ -64,6 +64,8 @@ func main() {
 		err = cmdPrompt(stateDir, os.Args[2:])
 	case "playbook":
 		err = cmdPlaybook(stateDir, os.Args[2:])
+	case "helper":
+		err = cmdHelper(os.Args[2:])
 	case "mcp":
 		err = cmdMCP(stateDir)
 	default:
@@ -77,7 +79,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: obex <discover|scan|plan|swap|check|audit|profiles|serve|pair|prompt|playbook|mcp|version> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: obex <discover|scan|plan|swap|check|audit|profiles|serve|pair|prompt|playbook|helper|mcp|version> [flags]")
 }
 
 func resolvedVersion() string {

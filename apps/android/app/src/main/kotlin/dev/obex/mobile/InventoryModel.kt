@@ -11,7 +11,8 @@ enum class AssetKind(val label: String) {
 enum class RotationMode(val label: String) {
     AUTO("Auto"),
     GUIDED("Guided"),
-    MANUAL("Manual")
+    MANUAL("Manual"),
+    VENDOR("Vendor")
 }
 
 enum class GroupBy(val label: String) {
@@ -99,6 +100,7 @@ object InventoryParser {
             val rotation = when (meta.optString("rotation").lowercase()) {
                 "auto" -> RotationMode.AUTO
                 "guided" -> RotationMode.GUIDED
+                "vendor" -> RotationMode.VENDOR
                 else -> RotationMode.MANUAL
             }
             val tags = meta.optString("tags")

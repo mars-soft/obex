@@ -179,6 +179,9 @@ object InventoryRow {
 
     private fun buildSubtitle(item: InventoryItem): String {
         val cur = ObexTheme.formatAlg(item.currentAlg)
+        if (item.rotation == RotationMode.VENDOR) {
+            return "${item.whereLabel()} · $cur · vendor protocol"
+        }
         val algPart = if (item.targetAlg != null) "$cur → ${ObexTheme.formatAlg(item.targetAlg)}" else cur
         return when (item.kind) {
             AssetKind.CODE -> "${item.whereLabel()} · $algPart · edit code"
@@ -190,6 +193,7 @@ object InventoryRow {
     private fun buildStatusChip(activity: Activity, item: InventoryItem): TextView {
         val d = { v: Int -> ObexTheme.dp(activity, v) }
         val (text, fg, bg) = when {
+            item.rotation == RotationMode.VENDOR -> Triple("Vendor", ObexTheme.inkMute, ObexTheme.surfaceMuted)
             !item.needsAction -> Triple("Safe", ObexTheme.live, ObexTheme.surfaceMuted)
             item.canAutoRotate -> Triple("One-tap", ObexTheme.cool, ObexTheme.surfaceMuted)
             item.rotation == RotationMode.GUIDED -> Triple("Guided", ObexTheme.warn, ObexTheme.surfaceMuted)

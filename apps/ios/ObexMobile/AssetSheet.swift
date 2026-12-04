@@ -33,6 +33,7 @@ struct AssetSheetView: View {
         switch item.rotation {
         case .auto: return "Automatic rotation via \(item.connector.isEmpty ? "Obex" : item.connector)"
         case .guided: return "Guided rotation — update via \(item.issuer)"
+        case .vendor: return "Vendor-locked protocol — controlled by \(item.issuer)"
         case .manual: return item.kind == .code ? "Manual code change" : "Manual rotation"
         }
     }

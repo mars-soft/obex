@@ -132,9 +132,19 @@ And after `symmetric-lockdown`, `api-jwt.obex-keyring.json` holds only the newly
 
 ---
 
-## Zero-Downtime Keyrings in 5 Lines of Code
+## Zero-Downtime Keyrings & Single-File Migration Helper
 
-To make any Go or Node/TypeScript service hot-swappable without restarts or deploys, read keys from an `*.obex-keyring.json` file using the included runtime SDKs (`pkg/keyring` for Go, `sdk/ts` `@mars-soft/keyring` for Node/TS). During a swap, Obex writes the new key alongside the old one, verifies signing/encryption with a canary, switches `active`, and retires the old key cleanly.
+To move all first-party signing and encryption calls in a repository into **one fixed-format helper file** backed by `OBEX_KEYRING_JSON` (Doppler/production env) or `*.obex-keyring.json` (local dev), run `obex helper init`:
+
+```bash
+obex helper init --lang ts --dir src/lib --name app-crypto --env OBEX_KEYRING_JSON
+```
+
+Supported languages: `--lang ts` (`obex-crypto.ts`), `--lang go` (`obex_crypto.go`), `--lang py` (`obex_crypto.py`). Follow [skills/obex-migrate/SKILL.md](skills/obex-migrate/SKILL.md) to migrate first-party call sites once while keeping **vendor-locked** third-party protocols (Google FCM/OAuth, Cloudflare Access JWTs, external OIDC/JWKS, WebAuthn) untouched.
+
+For **Cloudflare TLS**, Obex probes live edge `X25519MLKEM768` handshakes plus zone `min_tls_version`, `tls_1_3`, and `origin_post_quantum_encryption`, and can upgrade zones to TLS 1.3 + `X25519MLKEM768` in one tap with automatic rollback if verification fails.
+
+You can also use the included runtime SDKs (`pkg/keyring` for Go, `sdk/ts` `@mars-soft/keyring` for Node/TS) directly. During a swap, Obex writes the new key alongside the old one, verifies signing/encryption with a canary, switches `active`, and retires the old key cleanly.
 
 ### Go (`pkg/keyring`)
 
