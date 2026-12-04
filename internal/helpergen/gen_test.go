@@ -70,6 +70,10 @@ assert.throws(() => signer1.verifyToken(
 ));
 const badCipher = loadAEADKeyring({ rawJson: JSON.stringify({ active: "k1", allowedAlgs: ["aes-256-cbc"], keys: { k1: { alg: "aes-256-cbc", key: rawAead.keys[rawAead.active].key } } }) });
 assert.throws(() => badCipher.sealData("nope"));
+const chachaSpec = { active: "c1", allowedAlgs: ["aes-256-gcm", "chacha20-poly1305"], keys: { c1: { alg: "chacha20-poly1305", key: rawAead.keys[rawAead.active].key } } };
+const chachaCipher = loadAEADKeyring({ rawJson: JSON.stringify(chachaSpec) });
+const chachaEnv = chachaCipher.sealData("hello-chacha", "aad-2");
+assert.equal(chachaCipher.openData(chachaEnv, "aad-2").plaintext.toString("utf8"), "hello-chacha");
 console.log("TS_HELPER_OK");
 `
 	runner := filepath.Join(dir, "run.mjs")
@@ -307,10 +311,18 @@ func TestGenerateStarterKeyringRetirePolicies(t *testing.T) {
 	if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "nokr", RetirePolicy: "ttl", TTL: time.Hour, WithKeyring: false, Force: true}); err == nil {
 		t.Fatal("expected --retire-policy/--ttl without --with-keyring to fail")
 	}
-	for _, alg := range []string{"ES384", "HS384", "HS512", "ML-DSA-65", "ML-DSA-87", "chacha20-poly1305", "xchacha20-poly1305"} {
+	for _, alg := range []string{"ES384", "HS384", "HS512", "chacha20-poly1305"} {
 		r, err := Generate(Options{Lang: "ts", Dir: dir, Name: "alg-" + strings.ToLower(alg), Alg: alg, WithKeyring: true, Force: true})
 		if err != nil || r.Alg != alg {
 			t.Fatalf("expected starter keyring for %s, got res=%+v err=%v", alg, r, err)
 		}
+	}
+	for _, alg := range []string{"ML-DSA-65", "ML-DSA-87", "xchacha20-poly1305"} {
+		if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "sdk-" + strings.ToLower(alg), Alg: alg, WithKeyring: true, Force: true}); err == nil {
+			t.Fatalf("expected %s to require pkg/keyring rather than standalone helper", alg)
+		}
+	}
+	if _, err := Generate(Options{Lang: "go", Dir: dir, Name: "go-chacha", Alg: "chacha20-poly1305", WithKeyring: true, Force: true}); err == nil {
+		t.Fatal("expected go standalone helper to reject chacha20-poly1305")
 	}
 }

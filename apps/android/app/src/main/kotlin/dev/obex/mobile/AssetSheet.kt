@@ -62,7 +62,7 @@ object AssetSheet {
             chipRow.addView(algBadge)
             content.addView(chipRow, ObexTheme.lpMatch())
 
-            var selectedAlg: String? = item.targetAlg
+            var selectedAlg: String? = item.targetAlgs.firstOrNull { it.equals(item.targetAlg, ignoreCase = true) }
                 ?: item.targetAlgs.firstOrNull { it.equals(item.currentAlg, ignoreCase = true) }
                 ?: item.targetAlgs.firstOrNull()
             var primaryBtn: Button? = null

@@ -206,3 +206,27 @@ func TestRetirePolicyValidationOverflowAndChronology(t *testing.T) {
 		t.Fatalf("expected zero-time MarkRetiring to clear RetireAfter, got %q", kr.Keys["k3"].RetireAfter)
 	}
 }
+
+func TestECDSACurveMismatchRejectedWithoutPanic(t *testing.T) {
+	p384, err := GenerateSigningKey(AlgES384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p256, err := GenerateSigningKey(AlgES256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad256 := p384
+	bad256.Alg = AlgES256
+	kr256 := &SigningKeyring{Active: "k1", Keys: map[string]SigningKeyEntry{"k1": bad256}}
+	if _, err := kr256.Sign([]byte(`{}`)); err == nil {
+		t.Fatal("expected P-384 key tagged ES256 to return error")
+	}
+
+	bad384 := p256
+	bad384.Alg = AlgES384
+	kr384 := &SigningKeyring{Active: "k1", Keys: map[string]SigningKeyEntry{"k1": bad384}}
+	if _, err := kr384.Sign([]byte(`{}`)); err == nil {
+		t.Fatal("expected P-256 key tagged ES384 to return error")
+	}
+}

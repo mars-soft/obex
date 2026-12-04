@@ -109,7 +109,7 @@ func Generate(opts Options) (Result, error) {
 			}
 		}
 		var err error
-		krRaw, resolvedAlg, resolvedPolicy, resolvedGrace, err = buildStarterKeyring(alg, opts.RetirePolicy, opts.TTL)
+		krRaw, resolvedAlg, resolvedPolicy, resolvedGrace, err = buildStarterKeyring(lang, alg, opts.RetirePolicy, opts.TTL)
 		if err != nil {
 			return Result{}, err
 		}
@@ -149,7 +149,7 @@ func normalizeRetirePolicy(raw string) (string, error) {
 	}
 }
 
-func buildStarterKeyring(alg, rawPolicy string, ttl time.Duration) ([]byte, string, string, int64, error) {
+func buildStarterKeyring(lang, alg, rawPolicy string, ttl time.Duration) ([]byte, string, string, int64, error) {
 	if ttl < 0 || (ttl > 0 && ttl < time.Second) || ttl > time.Duration(keyring.MaxGraceSeconds)*time.Second {
 		return nil, "", "", 0, fmt.Errorf("obex: --ttl must be 0 or between 1s and %ds", keyring.MaxGraceSeconds)
 	}
@@ -161,13 +161,17 @@ func buildStarterKeyring(alg, rawPolicy string, ttl time.Duration) ([]byte, stri
 	_, _ = rand.Read(nonce[:])
 	kid := fmt.Sprintf("k-%s-%s", time.Now().UTC().Format("20060102"), hex.EncodeToString(nonce[:]))
 	norm := strings.ToLower(strings.TrimSpace(alg))
-	if norm == "aes-256-gcm" || norm == "aead" || norm == "chacha20-poly1305" || norm == "xchacha20-poly1305" {
+	if norm == "aes-256-gcm" || norm == "aead" || norm == "chacha20-poly1305" {
 		canonAEAD := keyring.AlgAES256GCM
-		switch norm {
-		case "chacha20-poly1305":
+		allowedAEAD := []string{keyring.AlgAES256GCM}
+		if lang == "ts" || lang == "py" {
+			allowedAEAD = []string{keyring.AlgAES256GCM, keyring.AlgChaCha20Poly1305}
+		}
+		if norm == "chacha20-poly1305" {
+			if lang == "go" {
+				return nil, "", "", 0, fmt.Errorf("obex: --alg chacha20-poly1305 requires github.com/mars-soft/obex/pkg/keyring (standalone Go helper supports aes-256-gcm)")
+			}
 			canonAEAD = keyring.AlgChaCha20Poly1305
-		case "xchacha20-poly1305":
-			canonAEAD = keyring.AlgXChaCha20Poly1305
 		}
 		entry, err := keyring.GenerateAEADKey(canonAEAD)
 		if err != nil {
@@ -177,7 +181,7 @@ func buildStarterKeyring(alg, rawPolicy string, ttl time.Duration) ([]byte, stri
 		graceSecs := int64(grace.Seconds())
 		kr := keyring.AEADKeyring{
 			Active:       kid,
-			AllowedAlgs:  []string{keyring.AlgAES256GCM, keyring.AlgChaCha20Poly1305, keyring.AlgXChaCha20Poly1305},
+			AllowedAlgs:  allowedAEAD,
 			RetirePolicy: pol,
 			GraceSeconds: graceSecs,
 			Keys:         map[string]keyring.AEADKeyEntry{kid: entry},
@@ -199,12 +203,10 @@ func buildStarterKeyring(alg, rawPolicy string, ttl time.Duration) ([]byte, stri
 		canonAlg = keyring.AlgHS384
 	case "hs512":
 		canonAlg = keyring.AlgHS512
-	case "ml-dsa-65", "mldsa65":
-		canonAlg = keyring.AlgMLDSA65
-	case "ml-dsa-87", "mldsa87":
-		canonAlg = keyring.AlgMLDSA87
+	case "ml-dsa-65", "mldsa65", "ml-dsa-87", "mldsa87", "xchacha20-poly1305":
+		return nil, "", "", 0, fmt.Errorf("obex: --alg %s requires github.com/mars-soft/obex/pkg/keyring (standalone %s helper supports EdDSA, ES256, ES384, HS256, HS384, HS512, aes-256-gcm)", alg, lang)
 	default:
-		return nil, "", "", 0, fmt.Errorf("obex: unsupported --alg %q (use EdDSA, ES256, ES384, HS256, HS384, HS512, ML-DSA-65, ML-DSA-87, aes-256-gcm, chacha20-poly1305, or xchacha20-poly1305)", alg)
+		return nil, "", "", 0, fmt.Errorf("obex: unsupported --alg %q (use EdDSA, ES256, ES384, HS256, HS384, HS512, aes-256-gcm, or chacha20-poly1305)", alg)
 	}
 	entry, err := keyring.GenerateSigningKey(canonAlg)
 	if err != nil {
@@ -214,7 +216,7 @@ func buildStarterKeyring(alg, rawPolicy string, ttl time.Duration) ([]byte, stri
 	graceSecs := int64(grace.Seconds())
 	kr := keyring.SigningKeyring{
 		Active:       kid,
-		AllowedAlgs:  []string{keyring.AlgEdDSA, keyring.AlgES256, keyring.AlgES384, keyring.AlgHS256, keyring.AlgHS384, keyring.AlgHS512, keyring.AlgMLDSA65, keyring.AlgMLDSA87},
+		AllowedAlgs:  []string{keyring.AlgEdDSA, keyring.AlgES256, keyring.AlgES384, keyring.AlgHS256, keyring.AlgHS384, keyring.AlgHS512},
 		RetirePolicy: pol,
 		GraceSeconds: graceSecs,
 		Keys:         map[string]keyring.SigningKeyEntry{kid: entry},

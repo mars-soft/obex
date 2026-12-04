@@ -188,10 +188,23 @@ func (c *DopplerConnector) Retire(ctx context.Context, req SwapRequest, staged P
 	}
 	_ = exec.CommandContext(ctx, "doppler", "secrets", "delete", staged.Material["nextSecret"], "--project", project, "--config", cfg, "--yes").Run()
 	if req.Immediate {
-		_ = exec.CommandContext(ctx, "doppler", "secrets", "delete", secret+"_PREVIOUS", "--project", project, "--config", cfg, "--yes").Run()
-		return PhaseResult{Detail: "revoked Doppler " + secret + "_PREVIOUS immediately", Material: map[string]string{"retireMode": "immediate"}}, nil
+		prevName := secret + "_PREVIOUS"
+		prevVal, getErr := exec.CommandContext(ctx, "doppler", "secrets", "get", prevName, "--project", project, "--config", cfg, "--plain").Output()
+		if getErr == nil && len(strings.TrimSpace(string(prevVal))) > 0 {
+			delCmd := exec.CommandContext(ctx, "doppler", "secrets", "delete", prevName, "--project", project, "--config", cfg, "--yes")
+			if out, delErr := delCmd.CombinedOutput(); delErr != nil {
+				return PhaseResult{}, fmt.Errorf("obex: failed revoking Doppler %s: %s", prevName, strings.TrimSpace(string(out)))
+			}
+		}
+		return PhaseResult{
+			Detail:   "revoked Doppler " + prevName + " immediately",
+			Material: map[string]string{"retireMode": "immediate", "retiringCount": "0"},
+		}, nil
 	}
-	return PhaseResult{Detail: "cleaned Doppler staging slot (kept " + secret + "_PREVIOUS for rollover grace)", Material: map[string]string{"retireMode": "ttl"}}, nil
+	return PhaseResult{
+		Detail:   "cleaned Doppler staging slot (kept " + secret + "_PREVIOUS for rollover grace)",
+		Material: map[string]string{"retireMode": "ttl", "retiringCount": "1"},
+	}, nil
 }
 
 func RetireDueDoppler(ctx context.Context, asset inventory.Asset, now time.Time, dryRun, confirmReencrypted, force bool) (RetireOutcome, error) {

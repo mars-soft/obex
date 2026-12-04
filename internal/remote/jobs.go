@@ -73,6 +73,7 @@ type JobManager struct {
 
 	mu              sync.Mutex
 	active          *activeSwapJob
+	exclusiveActive bool
 	maxRetries      int
 	baseBackoff     time.Duration
 	brokerConcLimit int
@@ -129,6 +130,29 @@ func (m *JobManager) Start(plan engine.SwapPlan, actor string, dryRun bool, inte
 	})
 }
 
+func (m *JobManager) TryBeginExclusive() (func(), error) {
+	m.mu.Lock()
+	if m.active != nil {
+		id := m.active.snap.ID
+		m.mu.Unlock()
+		return nil, fmt.Errorf("a rotation job (%s) is already running", id)
+	}
+	if m.exclusiveActive {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("another retire operation is already in progress")
+	}
+	m.exclusiveActive = true
+	m.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.mu.Lock()
+			m.exclusiveActive = false
+			m.mu.Unlock()
+		})
+	}, nil
+}
+
 func (m *JobManager) StartWithOptions(plan engine.SwapPlan, opts SwapOptions) (*activeSwapJob, error) {
 	if plan.ProfileName == "symmetric-lockdown" {
 		opts.Immediate = true
@@ -138,6 +162,10 @@ func (m *JobManager) StartWithOptions(plan engine.SwapPlan, opts SwapOptions) (*
 		id := m.active.snap.ID
 		m.mu.Unlock()
 		return nil, fmt.Errorf("a rotation job (%s) is already running; cancel it first", id)
+	}
+	if m.exclusiveActive {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("a key retire operation is currently running; try again shortly")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	autoCount := 0

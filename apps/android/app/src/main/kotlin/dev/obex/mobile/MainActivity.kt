@@ -33,6 +33,8 @@ class MainActivity : Activity() {
     private var connError = ""
     private var lastReport: JSONObject? = null
     private var openReportOnComplete = false
+    private var lastSwapTargetAlg: String? = null
+    private var lastSwapForceAll = false
     private lateinit var jobController: JobController
     private lateinit var nodeActions: NodeActions
 
@@ -414,8 +416,8 @@ class MainActivity : Activity() {
             report = rep,
             animate = animate,
             retryableIds = jobController.lastRetryableIds,
-            onRotateTested = { ids -> triggerTargetedSwap(ids, dryRun = false, forceAll = false) },
-            onRetryFailed = { ids -> triggerTargetedSwap(ids, dryRun = false, forceAll = false) }
+            onRotateTested = { ids -> triggerTargetedSwap(ids, dryRun = false, forceAll = lastSwapForceAll, targetAlg = lastSwapTargetAlg) },
+            onRetryFailed = { ids -> triggerTargetedSwap(ids, dryRun = false, forceAll = lastSwapForceAll, targetAlg = lastSwapTargetAlg) }
         )
     }
 
@@ -443,6 +445,8 @@ class MainActivity : Activity() {
     private fun runSignedSwap(dryRun: Boolean, assetIds: List<String>, forceAll: Boolean, targetAlg: String? = null) {
         val node = pairedNode ?: return
         val client = getClient() ?: return
+        lastSwapTargetAlg = targetAlg
+        lastSwapForceAll = forceAll
         inventoryScreen.setWhisper(if (dryRun) "Running dry run…" else "Rotating…")
         io.execute {
             try {

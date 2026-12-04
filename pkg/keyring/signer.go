@@ -231,7 +231,7 @@ func signHMAC(secret string, minBytes int, h func() hash.Hash, msg []byte) ([]by
 	return mac.Sum(nil), nil
 }
 
-func signECDSA(privatePEM string, digest []byte, partSize int) ([]byte, error) {
+func signECDSA(privatePEM string, expectedCurve elliptic.Curve, digest []byte, partSize int) ([]byte, error) {
 	block, _ := pem.Decode([]byte(privatePEM))
 	if block == nil {
 		return nil, errors.New("obex: invalid ECDSA private PEM")
@@ -244,6 +244,9 @@ func signECDSA(privatePEM string, digest []byte, partSize int) ([]byte, error) {
 	if !ok {
 		return nil, errors.New("obex: key is not ECDSA")
 	}
+	if priv.Curve != expectedCurve {
+		return nil, errors.New("obex: ECDSA private key curve mismatch")
+	}
 	r, s, err := ecdsa.Sign(rand.Reader, priv, digest)
 	if err != nil {
 		return nil, err
@@ -254,7 +257,7 @@ func signECDSA(privatePEM string, digest []byte, partSize int) ([]byte, error) {
 	return out, nil
 }
 
-func verifyECDSA(publicPEM string, digest, sig []byte, partSize int) error {
+func verifyECDSA(publicPEM string, expectedCurve elliptic.Curve, digest, sig []byte, partSize int) error {
 	if len(sig) != partSize*2 {
 		return ErrInvalidSignature
 	}
@@ -269,6 +272,9 @@ func verifyECDSA(publicPEM string, digest, sig []byte, partSize int) error {
 	pub, ok := key.(*ecdsa.PublicKey)
 	if !ok {
 		return errors.New("obex: key is not ECDSA public")
+	}
+	if pub.Curve != expectedCurve {
+		return errors.New("obex: ECDSA public key curve mismatch")
 	}
 	r := new(big.Int).SetBytes(sig[:partSize])
 	s := new(big.Int).SetBytes(sig[partSize:])
@@ -302,10 +308,10 @@ func signBytes(entry SigningKeyEntry, msg []byte) ([]byte, error) {
 		return ed25519.Sign(priv, msg), nil
 	case AlgES256:
 		digest := sha256.Sum256(msg)
-		return signECDSA(entry.PrivatePEM, digest[:], 32)
+		return signECDSA(entry.PrivatePEM, elliptic.P256(), digest[:], 32)
 	case AlgES384:
 		digest := sha512.Sum384(msg)
-		return signECDSA(entry.PrivatePEM, digest[:], 48)
+		return signECDSA(entry.PrivatePEM, elliptic.P384(), digest[:], 48)
 	case AlgMLDSA65:
 		return signMLDSA65(entry.PrivatePEM, msg)
 	case AlgMLDSA87:
@@ -345,10 +351,10 @@ func verifyBytes(entry SigningKeyEntry, msg, sig []byte) error {
 		return nil
 	case AlgES256:
 		digest := sha256.Sum256(msg)
-		return verifyECDSA(entry.PublicPEM, digest[:], sig, 32)
+		return verifyECDSA(entry.PublicPEM, elliptic.P256(), digest[:], sig, 32)
 	case AlgES384:
 		digest := sha512.Sum384(msg)
-		return verifyECDSA(entry.PublicPEM, digest[:], sig, 48)
+		return verifyECDSA(entry.PublicPEM, elliptic.P384(), digest[:], sig, 48)
 	case AlgMLDSA65:
 		return verifyMLDSA65(entry.PublicPEM, msg, sig)
 	case AlgMLDSA87:

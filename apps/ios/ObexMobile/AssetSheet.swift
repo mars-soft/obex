@@ -18,7 +18,9 @@ struct AssetSheetView: View {
         self.item = item
         self.onRotate = onRotate
         self.onCopyPath = onCopyPath
-        let initial = item.targetAlg
+        let initial = item.targetAlgs.first(where: { t in
+            item.targetAlg.map { t.caseInsensitiveCompare($0) == .orderedSame } ?? false
+        })
             ?? item.targetAlgs.first(where: { $0.caseInsensitiveCompare(item.currentAlg) == .orderedSame })
             ?? item.targetAlgs.first
             ?? ""

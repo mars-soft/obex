@@ -22,9 +22,10 @@ struct ContentView: View {
     @State private var activeJobId = ""
     @State private var lastReport: SwapReportModel?
     @State private var openReportOnComplete = false
+    @State private var lastSwapTargetAlg: String? = nil
+    @State private var lastSwapForceAll = false
     @State private var playbookCount = 0
     @State private var armedPlaybookCount = 0
-
     @State private var activeSheet: ActiveSheet?
     @State private var queuedSheet: ActiveSheet?
     @State private var toastText = ""
@@ -192,7 +193,7 @@ struct ContentView: View {
 
         case .swapReport(let rep, let anim):
             SwapReportSheet(report: rep, animate: anim) { ids in
-                triggerSwap(ids: ids, dryRun: false, forceAll: false)
+                triggerSwap(ids: ids, dryRun: false, forceAll: lastSwapForceAll, targetAlg: lastSwapTargetAlg)
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.hidden)
@@ -379,6 +380,8 @@ struct ContentView: View {
 
     private func runSwap(ids: [String], dryRun: Bool, forceAll: Bool, targetAlg: String? = nil) async {
         guard let active = node, let c = client else { return }
+        lastSwapTargetAlg = targetAlg
+        lastSwapForceAll = forceAll
         openReportOnComplete = true
         do {
             var payload: [String: Any] = ["profile": selectedProfile, "dryRun": dryRun, "forceAll": forceAll, "async": true, "assetIds": ids]

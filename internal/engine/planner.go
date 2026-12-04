@@ -149,12 +149,15 @@ func BuildPlanWithOptions(assets []inventory.Asset, prof profile.CryptoProfile, 
 				return SwapPlan{}, err
 			}
 			sameAlg := strings.EqualFold(a.CurrentAlg, resolved)
-			if sameAlg && !opts.ForceRotateAll {
+			breachPurge := (opts.Immediate || prof.Name == "symmetric-lockdown") && hasPendingOldKeys(a)
+			if sameAlg && !opts.ForceRotateAll && !breachPurge {
 				plan.Compliant++
 				continue
 			}
 			reason := fmt.Sprintf("custom target protocol %q requested", resolved)
-			if sameAlg {
+			if sameAlg && breachPurge {
+				reason = fmt.Sprintf("breach lockdown: revoking previous keys still in grace (%s)", resolved)
+			} else if sameAlg {
 				reason = fmt.Sprintf("forced key rotation requested (%s)", resolved)
 			}
 			kid := fmt.Sprintf("k-%s-%s-%02d", stamp, tag, i+1)

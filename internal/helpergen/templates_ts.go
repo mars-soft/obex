@@ -192,11 +192,20 @@ export class ObexCipher {
     const rawKey = Buffer.from(entry.key, "base64url");
     if (rawKey.length !== 32) throw new Error("obex: invalid 32-byte key");
     const nonce = randomBytes(GCM_NONCE_BYTES);
-    const cipher = createCipheriv(entry.alg, rawKey, nonce, { authTagLength: GCM_TAG_BYTES });
-    if (aad) cipher.setAAD(Buffer.from(aad, "utf8"), { plaintextLength: Buffer.isBuffer(plaintext) ? plaintext.length : Buffer.byteLength(plaintext, "utf8") });
     const pt = Buffer.isBuffer(plaintext) ? plaintext : Buffer.from(plaintext, "utf8");
-    const ct = Buffer.concat([cipher.update(pt), cipher.final()]);
-    const tag = cipher.getAuthTag();
+    let ct: Buffer;
+    let tag: Buffer;
+    if (entry.alg === "chacha20-poly1305") {
+      const cipher = createCipheriv("chacha20-poly1305", rawKey, nonce, { authTagLength: GCM_TAG_BYTES });
+      if (aad) cipher.setAAD(Buffer.from(aad, "utf8"), { plaintextLength: pt.length });
+      ct = Buffer.concat([cipher.update(pt), cipher.final()]);
+      tag = cipher.getAuthTag();
+    } else {
+      const cipher = createCipheriv("aes-256-gcm", rawKey, nonce);
+      if (aad) cipher.setAAD(Buffer.from(aad, "utf8"), { plaintextLength: pt.length });
+      ct = Buffer.concat([cipher.update(pt), cipher.final()]);
+      tag = cipher.getAuthTag();
+    }
     return [ENVELOPE_VER, entry.alg, this.active, nonce.toString("base64url"), ct.toString("base64url"), tag.toString("base64url")].join(":");
   }
 
@@ -222,10 +231,19 @@ export class ObexCipher {
     if (nonce.length !== GCM_NONCE_BYTES || tag.length !== GCM_TAG_BYTES) {
       throw new Error("obex: malformed nonce or tag");
     }
-    const decipher = createDecipheriv(entry.alg, rawKey, nonce, { authTagLength: GCM_TAG_BYTES });
-    if (aad) decipher.setAAD(Buffer.from(aad, "utf8"), { plaintextLength: ct.length });
-    decipher.setAuthTag(tag);
-    return { plaintext: Buffer.concat([decipher.update(ct), decipher.final()]), keyId: kid, alg };
+    let pt: Buffer;
+    if (entry.alg === "chacha20-poly1305") {
+      const decipher = createDecipheriv("chacha20-poly1305", rawKey, nonce, { authTagLength: GCM_TAG_BYTES });
+      if (aad) decipher.setAAD(Buffer.from(aad, "utf8"), { plaintextLength: ct.length });
+      decipher.setAuthTag(tag);
+      pt = Buffer.concat([decipher.update(ct), decipher.final()]);
+    } else {
+      const decipher = createDecipheriv("aes-256-gcm", rawKey, nonce);
+      if (aad) decipher.setAAD(Buffer.from(aad, "utf8"), { plaintextLength: ct.length });
+      decipher.setAuthTag(tag);
+      pt = Buffer.concat([decipher.update(ct), decipher.final()]);
+    }
+    return { plaintext: pt, keyId: kid, alg };
   }
 
   needsReencrypt(envelope: string): boolean {

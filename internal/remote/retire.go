@@ -3,6 +3,7 @@ package remote
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -11,9 +12,13 @@ import (
 )
 
 func (s *Server) handleRetire(w http.ResponseWriter, _ *http.Request, actor string, body []byte) {
-	if s.jobs != nil && s.jobs.CurrentSnapshot() != nil {
-		writeErr(w, http.StatusConflict, "cannot retire keys while a rotation job is active")
-		return
+	if s.jobs != nil {
+		release, err := s.jobs.TryBeginExclusive()
+		if err != nil {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
+		defer release()
 	}
 	var req struct {
 		DryRun             bool     `json:"dryRun"`
@@ -60,6 +65,18 @@ func (s *Server) handleRetire(w http.ResponseWriter, _ *http.Request, actor stri
 }
 
 func confineToSandboxRoots(assets []inventory.Asset, roots []string) []inventory.Asset {
+	resolvedRoots := make([]string, 0, len(roots))
+	for _, root := range roots {
+		absRoot, err := filepath.Abs(root)
+		if err != nil {
+			continue
+		}
+		if realRoot, err := filepath.EvalSymlinks(absRoot); err == nil {
+			resolvedRoots = append(resolvedRoots, realRoot)
+		} else {
+			resolvedRoots = append(resolvedRoots, absRoot)
+		}
+	}
 	out := make([]inventory.Asset, 0, len(assets))
 	for _, a := range assets {
 		if a.Connector != "keyring-file" {
@@ -73,8 +90,16 @@ func confineToSandboxRoots(assets []inventory.Asset, roots []string) []inventory
 		if err != nil {
 			continue
 		}
-		for _, root := range roots {
-			rel, err := filepath.Rel(root, abs)
+		if info, err := os.Lstat(abs); err != nil || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		realDir, err := filepath.EvalSymlinks(filepath.Dir(abs))
+		if err != nil {
+			continue
+		}
+		realPath := filepath.Join(realDir, filepath.Base(abs))
+		for _, root := range resolvedRoots {
+			rel, err := filepath.Rel(root, realPath)
 			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				out = append(out, a)
 				break

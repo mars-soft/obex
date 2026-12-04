@@ -10,6 +10,7 @@ import (
 	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -175,13 +176,18 @@ func (s *Signer) SignToken(payload []byte) (string, error) {
 		}
 		var digest []byte
 		partLen := 32
+		expectedCurve := elliptic.P256()
 		if entry.Alg == "ES384" {
 			h := sha512.Sum384([]byte(signingInput))
 			digest = h[:]
 			partLen = 48
+			expectedCurve = elliptic.P384()
 		} else {
 			h := sha256.Sum256([]byte(signingInput))
 			digest = h[:]
+		}
+		if priv.Curve != expectedCurve {
+			return "", errors.New("obex: ecdsa key curve mismatch")
 		}
 		r, sv, err := ecdsa.Sign(rand.Reader, priv, digest)
 		if err != nil {
@@ -275,12 +281,17 @@ func (s *Signer) VerifyToken(token string) ([]byte, string, error) {
 			return nil, "", errors.New("obex: expected ecdsa public key")
 		}
 		var digest []byte
+		expectedCurve := elliptic.P256()
 		if entry.Alg == "ES384" {
 			h := sha512.Sum384([]byte(signingInput))
 			digest = h[:]
+			expectedCurve = elliptic.P384()
 		} else {
 			h := sha256.Sum256([]byte(signingInput))
 			digest = h[:]
+		}
+		if pub.Curve != expectedCurve {
+			return nil, "", errors.New("obex: ecdsa key curve mismatch")
 		}
 		r := new(big.Int).SetBytes(sig[:partLen])
 		sv := new(big.Int).SetBytes(sig[partLen:])
