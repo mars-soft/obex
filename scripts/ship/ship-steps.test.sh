@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+unset CI_BASE_REF SHIP_QUEUE_ONTO SHIP_QUEUE_BASE_REF SHIP_QUEUE_GH_REPO SHIP_QUEUE_BRANCH SHIP_QUEUE_TIP SHIP_QUEUE_JOB SHIP_QUEUE_REASON_FILE SHIP_QUEUE_OVERRIDE_OK OBEX_CHECK_CHANGED_FILES OBEX_CHECK_REMOTE_TAGS
+
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 STEPS="$ROOT/scripts/ship/steps/ship-steps.sh"
 DEPLOY="$ROOT/scripts/ship/deploy-release.sh"
