@@ -11,13 +11,15 @@ cd "$ROOT"
 
 BASE_REF="${CI_BASE_REF:-${SHIP_QUEUE_ONTO:-${SHIP_QUEUE_BASE_REF:-origin/main}}}"
 CHANGED=""
-if [ "${CI_FULL:-0}" != "1" ] && git rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
-  CHANGED="$(git diff --name-only "$BASE_REF"...HEAD 2>/dev/null || true)"
+if [ "${CI_FULL:-0}" != "1" ] && git rev-parse --verify "${BASE_REF}^{commit}" >/dev/null 2>&1; then
+  CHANGED="$(git -c core.quotepath=false diff --no-renames --name-only "$BASE_REF"...HEAD 2>/dev/null || true)"
   if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" = "true" ]; then
-    DIRTY="$(git status --porcelain | awk '{print $NF}')"
-    if [ -n "$DIRTY" ]; then
-      CHANGED="${CHANGED}${CHANGED:+$'\n'}${DIRTY}"
-    fi
+    STAGED="$(git -c core.quotepath=false diff --cached --no-renames --name-only HEAD 2>/dev/null || true)"
+    UNSTAGED="$(git -c core.quotepath=false diff --no-renames --name-only HEAD 2>/dev/null || true)"
+    UNTRACKED="$(git -c core.quotepath=false ls-files --others --exclude-standard 2>/dev/null || true)"
+    [ -n "$STAGED" ] && CHANGED="${CHANGED}${CHANGED:+$'\n'}${STAGED}"
+    [ -n "$UNSTAGED" ] && CHANGED="${CHANGED}${CHANGED:+$'\n'}${UNSTAGED}"
+    [ -n "$UNTRACKED" ] && CHANGED="${CHANGED}${CHANGED:+$'\n'}${UNTRACKED}"
   fi
 fi
 
@@ -35,23 +37,23 @@ if [ "${CI_FULL:-0}" = "1" ] || [ -z "$CHANGED" ]; then
   run_self_check=1
   run_ship_tests=1
 else
-  if echo "$CHANGED" | grep -qE '(^go\.mod$|\.go$)'; then
+  if printf '%s\n' "$CHANGED" | grep -qE '(^go\.mod$|^go\.sum$|\.go$)'; then
     run_go=1
     run_self_check=1
   fi
-  if echo "$CHANGED" | grep -qE '^(sdk/|apps/android/|apps/ios/)'; then
+  if printf '%s\n' "$CHANGED" | grep -qE '^(sdk/|apps/android/|apps/ios/)'; then
     run_self_check=1
   fi
-  if echo "$CHANGED" | grep -qE '^(sdk/ts/|pkg/keyring/)'; then
+  if printf '%s\n' "$CHANGED" | grep -qE '^(sdk/ts/|pkg/keyring/)'; then
     run_ts=1
   fi
-  if echo "$CHANGED" | grep -qE '(\.sh$)'; then
+  if printf '%s\n' "$CHANGED" | grep -qE '(\.sh$)'; then
     run_sh=1
   fi
-  if echo "$CHANGED" | grep -qE '(^\.tree-guard\.conf$|^ci-local\.sh$|^scripts/)'; then
+  if printf '%s\n' "$CHANGED" | grep -qE '(^\.tree-guard\.conf$|^ci-local\.sh$|^scripts/)'; then
     run_ship_tests=1
   fi
-  if echo "$CHANGED" | grep -qE '^(apps/android/|pkg/obexcore/|internal/playbook/|scripts/build-mobilecore\.sh)'; then
+  if printf '%s\n' "$CHANGED" | grep -qE '^(apps/android/|pkg/obexcore/|internal/playbook/|scripts/build-mobilecore\.sh)'; then
     run_android=1
   fi
 fi
@@ -81,7 +83,10 @@ fi
 
 if [ "$run_self_check" = "1" ]; then
   echo "[ci-local] running obex self-check (pq-hybrid-2026)"
-  go run ./cmd/obex check -profile pq-hybrid-2026 -repo . >/dev/null
+  if ! self_check_out="$(go run ./cmd/obex check -profile pq-hybrid-2026 -repo .)"; then
+    printf '%s\n' "$self_check_out" >&2
+    exit 1
+  fi
 fi
 
 if [ "$run_ts" = "1" ]; then
@@ -96,17 +101,24 @@ fi
 
 if [ "$run_android" = "1" ]; then
   if [ -z "${JAVA_HOME:-}" ]; then
-    if command -v java >/dev/null 2>&1; then
-      jbin="$(dirname "$(readlink -f "$(command -v java)" 2>/dev/null || command -v java)")"
-      if [ -x "$jbin/javac" ]; then
-        export JAVA_HOME="$(dirname "$jbin")"
-        export PATH="$jbin:$PATH"
+    if [ "$(uname -s)" = "Darwin" ] && [ -x /usr/libexec/java_home ]; then
+      mac_java="$(/usr/libexec/java_home 2>/dev/null || true)"
+      if [ -n "$mac_java" ] && [ -x "$mac_java/bin/javac" ]; then
+        export JAVA_HOME="$mac_java"
       fi
-    elif [ -x "$HOME/Android/jdk/bin/javac" ]; then
-      export JAVA_HOME="$HOME/Android/jdk"
-      export PATH="$JAVA_HOME/bin:$PATH"
     fi
-  elif [ -x "$JAVA_HOME/bin/javac" ]; then
+  fi
+  if [ -z "${JAVA_HOME:-}" ] && command -v javac >/dev/null 2>&1; then
+    jbin="$(dirname "$(readlink -f "$(command -v javac)" 2>/dev/null || command -v javac)")"
+    jcand="$(dirname "$jbin")"
+    if [ "$jcand" != "/" ] && [ "$jcand" != "/usr" ] && [ -x "$jcand/bin/javac" ]; then
+      export JAVA_HOME="$jcand"
+    fi
+  fi
+  if [ -z "${JAVA_HOME:-}" ] && [ -x "$HOME/Android/jdk/bin/javac" ]; then
+    export JAVA_HOME="$HOME/Android/jdk"
+  fi
+  if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
     export PATH="$JAVA_HOME/bin:$PATH"
   fi
   if [ -z "${ANDROID_HOME:-}" ] && [ -d "$HOME/Android/Sdk" ]; then
@@ -114,6 +126,8 @@ if [ "$run_android" = "1" ]; then
   fi
   if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME" ] && [ -d "$ANDROID_HOME/ndk" ]; then
     tmp_dir="$(mktemp -d)"
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     trap 'rm -rf "$tmp_dir"' EXIT
     aar_out="${OBEX_MOBILECORE_AAR:-$tmp_dir/obexcore.aar}"
     android_build_dir="${OBEX_ANDROID_BUILD_DIR:-$tmp_dir/android-build}"

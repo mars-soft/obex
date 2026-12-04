@@ -5,26 +5,50 @@ check_release_version_bump() {
   local android_gradle="apps/android/app/build.gradle.kts"
   [ -f "$android_gradle" ] || return 0
   local ver
-  ver="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' "$android_gradle" | head -n 1)"
+  ver="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p' "$android_gradle" | head -n 1)"
   [ -n "$ver" ] || { echo "cannot read Android versionName from $android_gradle"; return 1; }
 
-  local changed="${OBEX_CHECK_CHANGED_FILES:-}"
+  local changed="${OBEX_CHECK_CHANGED_FILES:-}" dirty_files=""
   if [ -z "$changed" ]; then
-    local base_ref="${CI_BASE_REF:-${SHIP_QUEUE_ONTO:-${SHIP_QUEUE_BASE_REF:-origin/main}}}"
-    if git rev-parse --verify "$base_ref" >/dev/null 2>&1; then
-      changed="$(git diff --name-only "$base_ref"...HEAD 2>/dev/null || true)"
+    local base_ref="" explicit_base=0
+    if [ -n "${CI_BASE_REF:-}" ]; then
+      base_ref="$CI_BASE_REF"
+      explicit_base=1
+    elif [ -n "${SHIP_QUEUE_ONTO:-}" ]; then
+      base_ref="$SHIP_QUEUE_ONTO"
+      explicit_base=1
+    elif [ -n "${SHIP_QUEUE_BASE_REF:-}" ]; then
+      base_ref="$SHIP_QUEUE_BASE_REF"
+      explicit_base=1
+    else
+      base_ref="origin/main"
+    fi
+    if git rev-parse --verify "${base_ref}^{commit}" >/dev/null 2>&1; then
+      changed="$(git -c core.quotepath=false diff --no-renames --name-only "$base_ref"...HEAD 2>/dev/null || true)"
+    elif [ "$explicit_base" = "1" ]; then
+      echo "cannot resolve base ref '$base_ref' to check shipped product changes"
+      return 1
     fi
     if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" = "true" ]; then
-      local dirty
-      dirty="$(git status --porcelain | awk '{print $NF}')"
-      if [ -n "$dirty" ]; then
-        changed="${changed}${changed:+$'\n'}${dirty}"
-      fi
+      local staged unstaged untracked
+      staged="$(git -c core.quotepath=false diff --cached --no-renames --name-only HEAD 2>/dev/null || true)"
+      unstaged="$(git -c core.quotepath=false diff --no-renames --name-only HEAD 2>/dev/null || true)"
+      untracked="$(git -c core.quotepath=false ls-files --others --exclude-standard 2>/dev/null || true)"
+      [ -n "$staged" ] && dirty_files="${dirty_files}${dirty_files:+$'\n'}${staged}"
+      [ -n "$unstaged" ] && dirty_files="${dirty_files}${dirty_files:+$'\n'}${unstaged}"
+      [ -n "$untracked" ] && dirty_files="${dirty_files}${dirty_files:+$'\n'}${untracked}"
+      [ -n "$dirty_files" ] && changed="${changed}${changed:+$'\n'}${dirty_files}"
     fi
   fi
 
-  if ! printf '%s\n' "$changed" | grep -qE '^(cmd/|internal/|pkg/|sdk/|apps/android/|apps/ios/|go\.mod$|go\.sum$)'; then
+  local product_re='^(cmd/|internal/|pkg/|sdk/|apps/android/|apps/ios/|go\.mod$|go\.sum$)'
+  if ! printf '%s\n' "$changed" | grep -qE "$product_re"; then
     return 0
+  fi
+
+  local dirty_product=0
+  if [ -n "$dirty_files" ] && printf '%s\n' "$dirty_files" | grep -qE "$product_re"; then
+    dirty_product=1
   fi
 
   local head_sha tag_sha="" remote_out=""
@@ -43,7 +67,7 @@ check_release_version_bump() {
     tag_sha="$(git rev-parse -q --verify "refs/tags/v${ver}^{commit}" 2>/dev/null || true)"
   fi
 
-  if [ -n "$tag_sha" ] && [ "$tag_sha" != "$head_sha" ]; then
+  if [ -n "$tag_sha" ] && { [ "$tag_sha" != "$head_sha" ] || [ "$dirty_product" = "1" ]; }; then
     echo "release tag v${ver} already exists at ${tag_sha:0:12}, and this PR changes shipped product code"
     echo "update apps/android/app/build.gradle.kts (versionName/versionCode), apps/ios/project.yml (MARKETING_VERSION/CURRENT_PROJECT_VERSION), CHANGELOG.md, and README.md before shipping"
     return 1
@@ -105,10 +129,11 @@ merge() {
 deploy() {
   [ "${SHIP_QUEUE_JOB:-}" = deploy ] ||
     { echo "Publication is managed by the queue: ship-queue deploy obex"; return 1; }
-  local tip
-  tip=$(git ls-remote origin refs/heads/main 2>/dev/null | cut -f1)
+  local branch="${SHIP_QUEUE_BASE_REF:-origin/main}" tip
+  branch="${branch#*/}"
+  tip=$(git ls-remote origin "refs/heads/$branch" 2>/dev/null | cut -f1)
   [ -n "$tip" ] && [ "$(git rev-parse HEAD)" = "$tip" ] ||
-    { echo "Not published: this checkout is not at the tip of origin/main (${tip:-unknown})"; return 1; }
+    { echo "Not published: this checkout is not at the tip of origin/$branch (${tip:-unknown})"; return 1; }
   bash scripts/ship/deploy-release.sh --publish
 }
 
