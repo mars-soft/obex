@@ -59,7 +59,7 @@ func BuiltinProfiles() map[string]CryptoProfile {
 			Banned:      []string{"rsa*", "rs256", "rs384", "rs512", "ps256", "ssh-rsa", "rsa-sha2-*"},
 			Slots: map[string]SlotPolicy{
 				"kex":           {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768", "x25519"}},
-				"kex.tls":       {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768", "secp256r1mlkem768", "x25519"}},
+				"kex.tls":       {Preferred: []string{"x25519mlkem768"}, Allowed: []string{"x25519mlkem768", "secp256r1mlkem768", "secp384r1mlkem1024", "x25519"}},
 				"sign.software": {Preferred: []string{"EdDSA"}, Allowed: []string{"EdDSA", "ES256", "HS256"}},
 				"sign.hardware": {Preferred: []string{"ES256"}, Allowed: []string{"ES256", "EdDSA"}},
 				"sign.tls":      {Preferred: []string{"ECDSA-P256"}, Allowed: []string{"ECDSA-P256", "ECDSA-P384"}},

@@ -141,10 +141,16 @@ func (c *CloudflareConnector) Promote(ctx context.Context, req SwapRequest, stag
 	}
 	token := os.Getenv("CLOUDFLARE_API_TOKEN")
 	zoneID := staged.Material["zoneId"]
-	if _, err := c.cfSettingSet(ctx, token, http.MethodPatch, "/zones/"+zoneID+"/settings/min_tls_version", "1.3"); err != nil {
+	if code, err := c.cfSettingSet(ctx, token, http.MethodPatch, "/zones/"+zoneID+"/settings/min_tls_version", "1.3"); err != nil {
+		if code == http.StatusUnauthorized || code == http.StatusForbidden {
+			return PhaseResult{}, &ConnectorError{Kind: ErrAuthRequired, Connector: "cloudflare", Err: err}
+		}
 		return PhaseResult{}, err
 	}
-	if _, err := c.cfSettingSet(ctx, token, http.MethodPatch, "/zones/"+zoneID+"/settings/tls_1_3", "on"); err != nil {
+	if code, err := c.cfSettingSet(ctx, token, http.MethodPatch, "/zones/"+zoneID+"/settings/tls_1_3", "on"); err != nil {
+		if code == http.StatusUnauthorized || code == http.StatusForbidden {
+			return PhaseResult{}, &ConnectorError{Kind: ErrAuthRequired, Connector: "cloudflare", Err: err}
+		}
 		return PhaseResult{}, err
 	}
 	originMode := "preferred"
@@ -152,6 +158,8 @@ func (c *CloudflareConnector) Promote(ctx context.Context, req SwapRequest, stag
 	if err != nil {
 		if code == http.StatusBadRequest || code == http.StatusNotFound || code == http.StatusMethodNotAllowed {
 			originMode = "auto"
+		} else if code == http.StatusUnauthorized || code == http.StatusForbidden {
+			return PhaseResult{}, &ConnectorError{Kind: ErrAuthRequired, Connector: "cloudflare", Err: err}
 		} else {
 			return PhaseResult{}, err
 		}
@@ -218,14 +226,24 @@ func (c *CloudflareConnector) Rollback(ctx context.Context, req SwapRequest, sta
 	if token == "" || zoneID == "" {
 		return nil
 	}
+	var errs []string
 	if prev := staged.Material["prevMinTLS"]; prev != "" {
-		_, _ = c.cfSettingSet(ctx, token, http.MethodPatch, "/zones/"+zoneID+"/settings/min_tls_version", prev)
+		if _, err := c.cfSettingSet(ctx, token, http.MethodPatch, "/zones/"+zoneID+"/settings/min_tls_version", prev); err != nil {
+			errs = append(errs, "min_tls_version: "+err.Error())
+		}
 	}
 	if prev := staged.Material["prevTLS13"]; prev != "" {
-		_, _ = c.cfSettingSet(ctx, token, http.MethodPatch, "/zones/"+zoneID+"/settings/tls_1_3", prev)
+		if _, err := c.cfSettingSet(ctx, token, http.MethodPatch, "/zones/"+zoneID+"/settings/tls_1_3", prev); err != nil {
+			errs = append(errs, "tls_1_3: "+err.Error())
+		}
 	}
 	if prev := staged.Material["prevOriginPQ"]; prev != "" {
-		_, _ = c.cfSettingSet(ctx, token, http.MethodPut, "/zones/"+zoneID+"/cache/origin_post_quantum_encryption", prev)
+		if _, err := c.cfSettingSet(ctx, token, http.MethodPut, "/zones/"+zoneID+"/cache/origin_post_quantum_encryption", prev); err != nil {
+			errs = append(errs, "origin_post_quantum_encryption: "+err.Error())
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("obex: cloudflare rollback partial failure: %s", strings.Join(errs, "; "))
 	}
 	return nil
 }

@@ -135,7 +135,7 @@ export class ObexSigner {
       alg?: string;
       kid?: string;
     };
-    const entry = hdr.kid ? this.keys[hdr.kid] : undefined;
+    const entry = hdr.kid && Object.prototype.hasOwnProperty.call(this.keys, hdr.kid) ? this.keys[hdr.kid] : undefined;
     if (!entry) {
       if (legacyVerify) {
         const legacy = legacyVerify(token);
@@ -182,7 +182,7 @@ export class ObexCipher {
 
   sealData(plaintext: Buffer | string, aad = ""): string {
     const entry = this.keys[this.active];
-    if (!entry || !this.allowedAlgs.includes(entry.alg)) {
+    if (!entry || entry.alg !== "aes-256-gcm" || !this.allowedAlgs.includes(entry.alg)) {
       throw new Error("obex: disallowed aead alg");
     }
     const rawKey = Buffer.from(entry.key, "base64url");
@@ -206,8 +206,8 @@ export class ObexCipher {
       throw new Error("obex: invalid aead envelope");
     }
     const [, alg, kid, nonceB64, ctB64, tagB64] = parts;
-    const entry = this.keys[kid];
-    if (!entry || entry.alg !== alg || !this.allowedAlgs.includes(alg)) {
+    const entry = Object.prototype.hasOwnProperty.call(this.keys, kid) ? this.keys[kid] : undefined;
+    if (!entry || entry.alg !== "aes-256-gcm" || entry.alg !== alg || !this.allowedAlgs.includes(alg)) {
       throw new Error("obex: unknown key or disallowed alg");
     }
     const rawKey = Buffer.from(entry.key, "base64url");

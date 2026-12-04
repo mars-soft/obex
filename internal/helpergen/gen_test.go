@@ -64,6 +64,11 @@ const env = cipher.sealData("hello-obex", "aad-1");
 assert.equal(cipher.needsReencrypt(env), false);
 const opened = cipher.openData(env, "aad-1");
 assert.equal(opened.plaintext.toString("utf8"), "hello-obex");
+assert.throws(() => signer1.verifyToken(
+  Buffer.from(JSON.stringify({ alg: "HS256", kid: "constructor" })).toString("base64url") + ".e30.abc"
+));
+const badCipher = loadAEADKeyring({ rawJson: JSON.stringify({ active: "k1", allowedAlgs: ["aes-256-cbc"], keys: { k1: { alg: "aes-256-cbc", key: rawAead.keys[rawAead.active].key } } }) });
+assert.throws(() => badCipher.sealData("nope"));
 console.log("TS_HELPER_OK");
 `
 	runner := filepath.Join(dir, "run.mjs")
@@ -147,6 +152,26 @@ func TestRoundTrip(t *testing.T) {
 	if ObexManagedCryptoMarker != "OBEX_MANAGED_CRYPTO_HELPER" {
 		t.Fatal("missing marker")
 	}
+	emptyHS := &Signer{Active: "k0", AllowedAlgs: []string{"HS256"}, Keys: map[string]SigningKeyEntry{"k0": {Alg: "HS256", Secret: ""}}}
+	if _, err := emptyHS.SignToken([]byte("{}")); err == nil {
+		t.Fatal("expected empty HS256 secret to fail")
+	}
+	ciph := &Cipher{
+		Active:      "k1",
+		AllowedAlgs: []string{"aes-256-gcm"},
+		Keys:        map[string]AEADKeyEntry{"k1": {Alg: "aes-256-gcm", Key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}},
+	}
+	if _, _, err := ciph.OpenData("v1:aes-256-gcm:k1:AAAA:AAAA:AAAA", nil); err == nil {
+		t.Fatal("expected malformed nonce/tag to return error without panic")
+	}
+	badAlgCiph := &Cipher{
+		Active:      "k1",
+		AllowedAlgs: []string{"chacha20"},
+		Keys:        map[string]AEADKeyEntry{"k1": {Alg: "chacha20", Key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}},
+	}
+	if _, err := badAlgCiph.SealData([]byte("hi"), nil); err == nil {
+		t.Fatal("expected non-aes-256-gcm alg to fail")
+	}
 	_ = os.Getenv("HOME")
 }
 `
@@ -184,6 +209,23 @@ s = obex_crypto.load_signer(file_path="` + res.KeyringPath + `")
 tok = s.sign_token({"sub": "u9"})
 payload, kid, alg = s.verify_token(tok)
 assert payload["sub"] == "u9" and alg == "HS256" and kid == s.active
+
+import base64, json
+bypass_signer = obex_crypto.ObexSigner({"active": "k1", "allowedAlgs": ["none"], "keys": {"k1": {"alg": "none"}}})
+hdr = base64.urlsafe_b64encode(json.dumps({"alg": "none", "kid": "k1"}).encode()).rstrip(b"=").decode()
+body = base64.urlsafe_b64encode(b'{"sub":"admin"}').rstrip(b"=").decode()
+try:
+    bypass_signer.verify_token(f"{hdr}.{body}.forged")
+    raise SystemExit("BYPASS_NOT_BLOCKED")
+except ValueError:
+    pass
+
+empty_hs = obex_crypto.ObexSigner({"active": "k1", "allowedAlgs": ["HS256"], "keys": {"k1": {"alg": "HS256", "secret": ""}}})
+try:
+    empty_hs.sign_token({"sub": "x"})
+    raise SystemExit("EMPTY_HS256_NOT_BLOCKED")
+except ValueError:
+    pass
 print("PY_HELPER_OK")
 `
 	cmd := exec.Command(pyBin, "-c", check)

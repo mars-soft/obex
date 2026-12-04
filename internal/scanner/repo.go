@@ -301,17 +301,20 @@ func collectFileMatches(repoName, absRoot, rel, fullPath string, groups map[stri
 			if !rule.pattern.MatchString(line) {
 				continue
 			}
+			applyVendor := isVendor && (rule.slot == "sign.software" || rule.slot == "sign.tls")
 			key := rule.slot + "|" + rule.alg
-			if isVendor {
+			if applyVendor {
 				key = "vendor|" + vm.name + "|" + rule.slot + "|" + rule.alg
 			}
 			g := groups[key]
 			if g == nil {
 				g = &ruleGroup{
-					rule:       rule,
-					vendorName: vm.name,
-					vendorDesc: vm.detail,
-					seen:       map[string]bool{},
+					rule: rule,
+					seen: map[string]bool{},
+				}
+				if applyVendor {
+					g.vendorName = vm.name
+					g.vendorDesc = vm.detail
 				}
 				groups[key] = g
 			}

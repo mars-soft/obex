@@ -208,8 +208,9 @@ func probeCloudflareWith(
 			pcancel()
 		}
 
+		originOK := strings.EqualFold(originPQ, "preferred") || strings.EqualFold(originPQ, "supported") || strings.EqualFold(originPQ, "auto")
 		curAlg := "X25519"
-		if edgePQ && minTLS == "1.3" && !strings.EqualFold(originPQ, "off") {
+		if edgePQ && minTLS == "1.3" && originOK {
 			curAlg = edgeCurve
 			if curAlg == "" {
 				curAlg = "x25519mlkem768"

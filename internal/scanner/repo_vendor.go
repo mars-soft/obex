@@ -42,13 +42,12 @@ func detectVendorProtocol(rel, content string) (vendorMatch, bool) {
 		}, true
 	}
 
-	if strings.Contains(lower, "createremotejwkset") ||
-		strings.Contains(lower, "appleid.apple.com") ||
+	if strings.Contains(lower, "appleid.apple.com") ||
 		strings.Contains(lower, "accounts.google.com") ||
-		strings.Contains(lower, "/.well-known/jwks.json") ||
 		strings.Contains(lower, "googleapis.com/oauth2/v3/certs") ||
 		strings.Contains(lowerRel, "jwkskeycache") ||
-		(strings.Contains(lower, "verifyidtoken") && (strings.Contains(lower, "oidc") || strings.Contains(lower, "jwks"))) {
+		((strings.Contains(lower, "createremotejwkset") || strings.Contains(lower, "verifyidtoken")) &&
+			(strings.Contains(lower, "oidc") || strings.Contains(lower, "provider") || strings.Contains(lowerRel, "oidc"))) {
 		return vendorMatch{
 			name:   "OIDC / JWKS",
 			detail: "Third-party OIDC/JWKS identity token verification (upstream provider controls the signing algorithm).",

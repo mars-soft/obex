@@ -63,7 +63,13 @@ class ObexSigner:
         body_bytes = payload if isinstance(payload, bytes) else (payload.encode("utf-8") if isinstance(payload, str) else json.dumps(payload, separators=(",", ":")).encode("utf-8"))
         signing_input = f"{hdr}.{_b64u_encode(body_bytes)}".encode("utf-8")
         if alg == "HS256":
-            sig = hmac.new(_b64u_decode(entry["secret"]), signing_input, hashlib.sha256).digest()
+            raw_secret = entry.get("secret", "")
+            if not raw_secret:
+                raise ValueError("obex: missing HS256 secret")
+            sec = _b64u_decode(raw_secret)
+            if not sec:
+                raise ValueError("obex: invalid HS256 secret")
+            sig = hmac.new(sec, signing_input, hashlib.sha256).digest()
         elif alg == "EdDSA":
             from cryptography.hazmat.primitives.serialization import load_pem_private_key
             priv = load_pem_private_key(entry["privatePem"].encode("utf-8"), password=None)
@@ -103,7 +109,13 @@ class ObexSigner:
         signing_input = f"{parts[0]}.{parts[1]}".encode("utf-8")
         sig = _b64u_decode(parts[2])
         if alg == "HS256":
-            want = hmac.new(_b64u_decode(entry["secret"]), signing_input, hashlib.sha256).digest()
+            raw_secret = entry.get("secret", "")
+            if not raw_secret:
+                raise ValueError("obex: missing HS256 secret")
+            sec = _b64u_decode(raw_secret)
+            if not sec:
+                raise ValueError("obex: invalid HS256 secret")
+            want = hmac.new(sec, signing_input, hashlib.sha256).digest()
             if not hmac.compare_digest(want, sig):
                 raise ValueError("obex: invalid signature")
         elif alg == "EdDSA":
@@ -111,6 +123,8 @@ class ObexSigner:
             pub = load_pem_public_key(entry["publicPem"].encode("utf-8"))
             pub.verify(sig, signing_input)
         elif alg == "ES256":
+            if len(sig) != 64:
+                raise ValueError("obex: invalid ES256 signature length")
             from cryptography.hazmat.primitives import hashes
             from cryptography.hazmat.primitives.asymmetric import ec
             from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
@@ -118,6 +132,8 @@ class ObexSigner:
             pub = load_pem_public_key(entry["publicPem"].encode("utf-8"))
             der = encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big"))
             pub.verify(der, signing_input, ec.ECDSA(hashes.SHA256()))
+        else:
+            raise ValueError(f"obex: unsupported alg: {alg}")
         return json.loads(_b64u_decode(parts[1]).decode("utf-8")), kid, alg
 
 
@@ -132,7 +148,7 @@ class ObexCipher:
     def seal_data(self, plaintext: bytes, aad: bytes = b"") -> str:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         entry = self.keys[self.active]
-        if entry["alg"] not in self.allowed_algs:
+        if entry["alg"] != "aes-256-gcm" or entry["alg"] not in self.allowed_algs:
             raise ValueError(f"obex: disallowed alg: {entry['alg']}")
         key = _b64u_decode(entry["key"])
         if len(key) != 32:
@@ -153,12 +169,17 @@ class ObexCipher:
             raise ValueError("obex: invalid aead envelope")
         _, alg, kid, nonce_b64, ct_b64, tag_b64 = parts
         entry = self.keys.get(kid)
-        if not entry or entry["alg"] != alg or alg not in self.allowed_algs:
+        if not entry or entry["alg"] != "aes-256-gcm" or entry["alg"] != alg or alg not in self.allowed_algs:
             raise ValueError("obex: unknown key or disallowed alg")
         key = _b64u_decode(entry["key"])
         if len(key) != 32:
             raise ValueError("obex: invalid 32-byte key")
-        pt = AESGCM(key).decrypt(_b64u_decode(nonce_b64), _b64u_decode(ct_b64) + _b64u_decode(tag_b64), aad or None)
+        nonce = _b64u_decode(nonce_b64)
+        ct = _b64u_decode(ct_b64)
+        tag = _b64u_decode(tag_b64)
+        if len(nonce) != 12 or len(tag) != 16:
+            raise ValueError("obex: malformed nonce or tag")
+        pt = AESGCM(key).decrypt(nonce, ct + tag, aad or None)
         return pt, kid, alg
 
     def needs_reencrypt(self, envelope: str) -> bool:

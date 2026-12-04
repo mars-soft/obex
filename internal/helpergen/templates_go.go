@@ -128,9 +128,12 @@ func (s *Signer) SignToken(payload []byte) (string, error) {
 	var sig []byte
 	switch entry.Alg {
 	case "HS256":
+		if strings.TrimSpace(entry.Secret) == "" {
+			return "", errors.New("obex: missing HS256 secret")
+		}
 		sec, err := base64.RawURLEncoding.DecodeString(entry.Secret)
-		if err != nil {
-			return "", err
+		if err != nil || len(sec) == 0 {
+			return "", errors.New("obex: invalid HS256 secret")
 		}
 		mac := hmac.New(sha256.New, sec)
 		mac.Write([]byte(signingInput))
@@ -203,9 +206,12 @@ func (s *Signer) VerifyToken(token string) ([]byte, string, error) {
 	signingInput := parts[0] + "." + parts[1]
 	switch entry.Alg {
 	case "HS256":
+		if strings.TrimSpace(entry.Secret) == "" {
+			return nil, "", errors.New("obex: missing HS256 secret")
+		}
 		sec, err := base64.RawURLEncoding.DecodeString(entry.Secret)
-		if err != nil {
-			return nil, "", err
+		if err != nil || len(sec) == 0 {
+			return nil, "", errors.New("obex: invalid HS256 secret")
 		}
 		mac := hmac.New(sha256.New, sec)
 		mac.Write([]byte(signingInput))
@@ -272,7 +278,7 @@ func (c *Cipher) SealData(plaintext, aad []byte) (string, error) {
 	if !ok {
 		return "", errors.New("obex: unknown active key id")
 	}
-	if !isAlgAllowed(c.AllowedAlgs, []string{"aes-256-gcm"}, entry.Alg) {
+	if entry.Alg != "aes-256-gcm" || !isAlgAllowed(c.AllowedAlgs, []string{"aes-256-gcm"}, entry.Alg) {
 		return "", fmt.Errorf("obex: algorithm disallowed by policy: %%s", entry.Alg)
 	}
 	rawKey, err := base64.RawURLEncoding.DecodeString(entry.Key)
@@ -310,7 +316,7 @@ func (c *Cipher) OpenData(envelope string, aad []byte) ([]byte, string, error) {
 		return nil, "", errors.New("obex: invalid aead envelope")
 	}
 	entry, ok := c.Keys[parts[2]]
-	if !ok || entry.Alg != parts[1] || !isAlgAllowed(c.AllowedAlgs, []string{"aes-256-gcm"}, parts[1]) {
+	if !ok || entry.Alg != "aes-256-gcm" || entry.Alg != parts[1] || !isAlgAllowed(c.AllowedAlgs, []string{"aes-256-gcm"}, parts[1]) {
 		return nil, "", errors.New("obex: unknown key or disallowed alg")
 	}
 	rawKey, err := base64.RawURLEncoding.DecodeString(entry.Key)
@@ -336,6 +342,9 @@ func (c *Cipher) OpenData(envelope string, aad []byte) ([]byte, string, error) {
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
 		return nil, "", err
+	}
+	if len(nonce) != gcm.NonceSize() || len(tag) != gcm.Overhead() {
+		return nil, "", errors.New("obex: malformed nonce or tag")
 	}
 	pt, err := gcm.Open(nil, nonce, append(ct, tag...), aad)
 	return pt, parts[2], err

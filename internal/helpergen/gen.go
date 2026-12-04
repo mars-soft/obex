@@ -81,6 +81,24 @@ func Generate(opts Options) (Result, error) {
 			return Result{}, fmt.Errorf("obex: %s already exists (pass --force to overwrite)", helperPath)
 		}
 	}
+
+	var krPath string
+	var krRaw []byte
+	var resolvedAlg string
+	if opts.WithKeyring {
+		krPath = filepath.Join(dir, name+".obex-keyring.json")
+		if !opts.Force {
+			if _, err := os.Stat(krPath); err == nil {
+				return Result{}, fmt.Errorf("obex: %s already exists (pass --force to overwrite)", krPath)
+			}
+		}
+		var err error
+		krRaw, resolvedAlg, err = buildStarterKeyring(alg)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+
 	if err := os.WriteFile(helperPath, []byte(content), 0o644); err != nil {
 		return Result{}, err
 	}
@@ -91,17 +109,10 @@ func Generate(opts Options) (Result, error) {
 		EnvVar:     envVar,
 	}
 	if opts.WithKeyring {
-		krPath := filepath.Join(dir, name+".obex-keyring.json")
-		if !opts.Force {
-			if _, err := os.Stat(krPath); err == nil {
-				return Result{}, fmt.Errorf("obex: %s already exists (pass --force to overwrite)", krPath)
-			}
-		}
-		raw, resolvedAlg, err := buildStarterKeyring(alg)
-		if err != nil {
+		if err := os.WriteFile(krPath, krRaw, 0o600); err != nil {
 			return Result{}, err
 		}
-		if err := os.WriteFile(krPath, raw, 0o600); err != nil {
+		if err := os.Chmod(krPath, 0o600); err != nil {
 			return Result{}, err
 		}
 		res.KeyringPath = krPath
