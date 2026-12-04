@@ -264,7 +264,7 @@ obex prompt -profile pq-hybrid-2026 -copy
 ## Building Release Archives & Installers
 
 ```bash
-./scripts/build-release.sh v0.2.1
+./scripts/build-release.sh v0.2.5
 ```
 
 Verifies README/skill label sync, builds stripped `linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm64` CLI archives, builds and verifies the signed Android APK when Android SDK + keystore variables are set, writes `SHA256SUMS`, and prints the full release receipt checklist (CLI, Android APK, iOS IPA, README, playbooks/skill, and website).

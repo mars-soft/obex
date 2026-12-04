@@ -50,6 +50,16 @@ for asset in \
   fi
 done
 
+if ! grep -Fq "./scripts/build-release.sh v${ANDROID_VER}" "$README"; then
+  echo "[docs-sync] FAIL: README.md build example does not match v${ANDROID_VER}" >&2
+  fail=1
+fi
+STALE_VERS="$(grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' "$README" | sort -u | grep -vx "v${ANDROID_VER}" || true)"
+if [ -n "$STALE_VERS" ]; then
+  echo "[docs-sync] FAIL: stale version string(s) in README.md (expected only v${ANDROID_VER}): $STALE_VERS" >&2
+  fail=1
+fi
+
 for stale in "Incident Mode" "Phone Token Vault" "Approve & pin on phone" "Test preflight (dry run)"; do
   if grep -Fq "$stale" "$README" "$SKILL" "$MIGRATE_SKILL"; then
     echo "[docs-sync] FAIL: stale pre-v0.2.1 UI label found in README/SKILL: $stale" >&2
