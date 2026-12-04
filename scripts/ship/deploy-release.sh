@@ -229,7 +229,7 @@ build_ios_ipa_remote() {
   scp -q -o BatchMode=yes -o ConnectTimeout=10 -- "$bundle" "${host}:${REMOTE_TMP}/repo.bundle"
   ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$host" "env REMOTE_TMP='$REMOTE_TMP' VERSION='$version' bash -s" <<'REMOTE_EOF'
 set -euo pipefail
-export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/go/bin:/usr/local/go/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/go/bin:$HOME/.local/go/bin:/usr/local/go/bin:$PATH"
 git clone -q "$REMOTE_TMP/repo.bundle" "$REMOTE_TMP/src"
 cd "$REMOTE_TMP/src"
 ./scripts/build-mobilecore.sh ios "$REMOTE_TMP/src/apps/ios/Frameworks/Obexcore.xcframework"
@@ -421,36 +421,36 @@ run_publish() {
   upload_paths+=("$out_dir/SHA256SUMS")
 
   local is_draft
-  if is_draft="$(gh release view "$version" --repo "$gh_repo" --json isDraft -q '.isDraft' 2>/dev/null)"; then
+  if is_draft="$(gh release view --repo "$gh_repo" "$version" --json isDraft -q '.isDraft' 2>/dev/null)"; then
     if [ "$is_draft" = "true" ]; then
       echo "[deploy-release] publishing draft GitHub Release ${version} at ${head_sha:0:12}"
-      gh release upload "$version" "${upload_paths[@]}" --repo "$gh_repo" --clobber
-      gh release edit "$version" --repo "$gh_repo" --target "$head_sha" --draft=false --title "obex ${version}" --notes-file "$notes_file"
+      gh release upload --repo "$gh_repo" --clobber "$version" "${upload_paths[@]}"
+      gh release edit --repo "$gh_repo" --target "$head_sha" --draft=false --title "obex ${version}" --notes-file "$notes_file" "$version"
     else
       if [ -z "$VERIFIED_TAG_SHA" ] || [ "$VERIFIED_TAG_SHA" != "$head_sha" ]; then
         echo "error: published GitHub Release ${version} exists without matching tag at HEAD (${head_sha:0:12})" >&2
         exit 1
       fi
       echo "[deploy-release] updating existing GitHub Release ${version} at ${head_sha:0:12}"
-      gh release upload "$version" "${upload_paths[@]}" --repo "$gh_repo" --clobber
-      gh release edit "$version" --repo "$gh_repo" --title "obex ${version}" --notes-file "$notes_file"
+      gh release upload --repo "$gh_repo" --clobber "$version" "${upload_paths[@]}"
+      gh release edit --repo "$gh_repo" --title "obex ${version}" --notes-file "$notes_file" "$version"
     fi
   else
     echo "[deploy-release] creating GitHub Release ${version} at ${head_sha:0:12}"
-    gh release create "$version" "${upload_paths[@]}" \
-      --repo "$gh_repo" \
+    gh release create --repo "$gh_repo" \
       --target "$head_sha" \
       --title "obex ${version}" \
-      --notes-file "$notes_file"
+      --notes-file "$notes_file" \
+      "$version" "${upload_paths[@]}"
   fi
 
   local live_draft live_assets
-  live_draft="$(gh release view "$version" --repo "$gh_repo" --json isDraft -q '.isDraft')"
+  live_draft="$(gh release view --repo "$gh_repo" "$version" --json isDraft -q '.isDraft')"
   if [ "$live_draft" != "false" ]; then
     echo "error: GitHub Release ${version} is still a draft after publish" >&2
     exit 1
   fi
-  live_assets="$(gh release view "$version" --repo "$gh_repo" --json assets -q '.assets[].name')"
+  live_assets="$(gh release view --repo "$gh_repo" "$version" --json assets -q '.assets[].name')"
   for asset in "${expected_assets[@]}" "SHA256SUMS"; do
     if ! printf '%s\n' "$live_assets" | grep -Fxq "$asset"; then
       echo "error: published GitHub Release ${version} is missing asset: $asset" >&2
