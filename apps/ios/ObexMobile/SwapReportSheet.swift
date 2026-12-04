@@ -8,6 +8,7 @@ struct SwapResultRowModel: Identifiable {
     let beforeAlg: String
     let afterAlg: String
     let newKeyId: String
+    let retireMode: String
     let detail: String
     let error: String
 }
@@ -35,6 +36,7 @@ struct SwapReportModel {
                 beforeAlg: r["beforeAlg"] as? String ?? "",
                 afterAlg: r["afterAlg"] as? String ?? "",
                 newKeyId: r["newKeyId"] as? String ?? "",
+                retireMode: r["retireMode"] as? String ?? "",
                 detail: r["detail"] as? String ?? "",
                 error: r["error"] as? String ?? ""
             )
@@ -198,15 +200,27 @@ struct SwapReportSheet: View {
         if report.dryRun {
             return "Preflight check passed · no files changed"
         }
-        let d = row.detail.lowercased()
-        if d.contains("re-encryption") || d.contains("until confirmed") {
+        switch row.retireMode.lowercased() {
+        case "immediate":
+            return "Staged → Canary verified → Promoted → Old key revoked immediately"
+        case "reencrypt":
+            return "Staged → Canary verified → Promoted → Old key kept until DB re-encrypt"
+        case "ttl":
+            return "Staged → Canary verified → Promoted → Old key kept for TTL grace"
+        case "retired":
+            return "Staged → Canary verified → Promoted → Old key retired"
+        default:
+            break
+        }
+        let tail = (row.detail.components(separatedBy: " -> ").last ?? row.detail).lowercased()
+        if tail.contains("immediately") {
+            return "Staged → Canary verified → Promoted → Old key revoked immediately"
+        }
+        if tail.contains("re-encryption") || tail.contains("until confirmed") {
             return "Staged → Canary verified → Promoted → Old key kept until DB re-encrypt"
         }
-        if d.contains("ttl grace") || d.contains("verify-only") || d.contains("decrypt-only") {
+        if tail.contains("ttl grace") || tail.contains("verify-only") || tail.contains("decrypt-only") {
             return "Staged → Canary verified → Promoted → Old key kept for TTL grace"
-        }
-        if d.contains("immediately") {
-            return "Staged → Canary verified → Promoted → Old key revoked immediately"
         }
         return "Staged → Canary verified → Promoted → Old key retired"
     }

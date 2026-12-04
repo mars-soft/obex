@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 
 	"github.com/mars-soft/obex/internal/engine"
 	"github.com/mars-soft/obex/internal/inventory"
@@ -34,5 +35,11 @@ func cmdRetire(stateDir string, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printJSON(rep)
+	if err := printJSON(rep); err != nil {
+		return err
+	}
+	if rep.Failed > 0 {
+		return fmt.Errorf("%d asset(s) failed during retire", rep.Failed)
+	}
+	return nil
 }

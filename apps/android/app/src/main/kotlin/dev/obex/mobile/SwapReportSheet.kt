@@ -203,15 +203,19 @@ object SwapReportSheet {
                     setPadding(0, d(3), 0, 0)
                 })
             }
-            val detailLower = rawDetail.lowercase()
+            val retireMode = r.optString("retireMode").lowercase()
+            val retireTail = rawDetail.substringAfterLast(" -> ").lowercase()
             val stepsSummary = when {
                 dryRun -> "Preflight check passed · no files changed"
-                "re-encryption" in detailLower || "until confirmed" in detailLower ->
+                retireMode == "immediate" -> "Staged → Canary verified → Promoted → Old key revoked immediately"
+                retireMode == "reencrypt" -> "Staged → Canary verified → Promoted → Old key kept until DB re-encrypt"
+                retireMode == "ttl" -> "Staged → Canary verified → Promoted → Old key kept for TTL grace"
+                retireMode == "retired" -> "Staged → Canary verified → Promoted → Old key retired"
+                "immediately" in retireTail -> "Staged → Canary verified → Promoted → Old key revoked immediately"
+                "re-encryption" in retireTail || "until confirmed" in retireTail ->
                     "Staged → Canary verified → Promoted → Old key kept until DB re-encrypt"
-                "ttl grace" in detailLower || "verify-only" in detailLower || "decrypt-only" in detailLower ->
+                "ttl grace" in retireTail || "verify-only" in retireTail || "decrypt-only" in retireTail ->
                     "Staged → Canary verified → Promoted → Old key kept for TTL grace"
-                "immediately" in detailLower ->
-                    "Staged → Canary verified → Promoted → Old key revoked immediately"
                 else -> "Staged → Canary verified → Promoted → Old key retired"
             }
             row.addView(TextView(activity).apply {

@@ -94,18 +94,42 @@ func TestAPISwapGraceImmediateAndRetireEndpoint(t *testing.T) {
 	if badGrace.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on negative graceSeconds, got %d", badGrace.Code)
 	}
+	overflowGrace := postJSON("/api/v1/swap", map[string]any{"profile": "pq-hybrid-2026", "graceSeconds": int64(10000000000)})
+	if overflowGrace.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on overflow graceSeconds, got %d", overflowGrace.Code)
+	}
+	badAlg := postJSON("/api/v1/swap", map[string]any{"profile": "pq-hybrid-2026", "targetAlg": "aes-256-gcm", "assetIds": []string{"a-sig"}})
+	if badAlg.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on mismatched targetAlg, got %d", badAlg.Code)
+	}
+	malformedReq := httptest.NewRequest(http.MethodPost, "/api/v1/swap", bytes.NewReader([]byte(`{"dryRun":"not-a-bool"}`)))
+	malformedReq.Header.Set("Content-Type", "application/json")
+	malformedReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	malformedW := httptest.NewRecorder()
+	handler.ServeHTTP(malformedW, malformedReq)
+	if malformedW.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on malformed swap JSON, got %d", malformedW.Code)
+	}
+
+	stReq := httptest.NewRequest(http.MethodGet, "/api/v1/state", nil)
+	stW := httptest.NewRecorder()
+	handler.ServeHTTP(stW, stReq)
+	var live LiveState
+	if err := json.Unmarshal(stW.Body.Bytes(), &live); err != nil || len(live.Plan.TargetAlgs["a-sig"]) < 6 || len(live.Plan.TargetAlgs["a-aead"]) != 3 {
+		t.Fatalf("expected targetAlgs in live state, got %+v err=%v", live.Plan.TargetAlgs, err)
+	}
 
 	swapSig := postJSON("/api/v1/swap", map[string]any{
-		"profile": "pq-hybrid-2026", "dryRun": false, "graceSeconds": 7200, "assetIds": []string{"a-sig"},
+		"profile": "pq-hybrid-2026", "dryRun": false, "graceSeconds": 7200, "targetAlg": "ES384", "assetIds": []string{"a-sig"},
 	})
 	if swapSig.Code != http.StatusOK {
-		t.Fatalf("planned signing swap failed: %d %s", swapSig.Code, swapSig.Body.String())
+		t.Fatalf("planned signing swap to ES384 failed: %d %s", swapSig.Code, swapSig.Body.String())
 	}
 	swapAEAD := postJSON("/api/v1/swap", map[string]any{
-		"profile": "pq-hybrid-2026", "forceAll": true, "dryRun": false, "assetIds": []string{"a-aead"},
+		"profile": "pq-hybrid-2026", "forceAll": true, "dryRun": false, "targetAlg": "xchacha20-poly1305", "assetIds": []string{"a-aead"},
 	})
 	if swapAEAD.Code != http.StatusOK {
-		t.Fatalf("planned AEAD swap failed: %d %s", swapAEAD.Code, swapAEAD.Body.String())
+		t.Fatalf("planned AEAD swap to xchacha20-poly1305 failed: %d %s", swapAEAD.Code, swapAEAD.Body.String())
 	}
 
 	ret1 := postJSON("/api/v1/retire", map[string]any{})

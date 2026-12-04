@@ -313,3 +313,100 @@ func TestBreachImmediateRevocationAndAEADReencryptProtection(t *testing.T) {
 		t.Fatalf("expected AEAD key to retire once confirmReencrypted=true: %+v err=%v", confirmed, err)
 	}
 }
+
+func TestGranularProtocolSelectionAndBreachPurgeOfCompliantKeyring(t *testing.T) {
+	dir := t.TempDir()
+	store, err := inventory.Open(filepath.Join(dir, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sigPath := filepath.Join(dir, "jwt.obex-keyring.json")
+	edKey, _ := keyring.GenerateSigningKey(keyring.AlgEdDSA)
+	sigKR := keyring.SigningKeyring{
+		Active:       "k1",
+		AllowedAlgs:  []string{keyring.AlgEdDSA},
+		RetirePolicy: keyring.RetirePolicyTTL,
+		GraceSeconds: 3600,
+		Keys:         map[string]keyring.SigningKeyEntry{"k1": edKey},
+	}
+	sigRaw, _ := json.Marshal(sigKR)
+	_ = os.WriteFile(sigPath, sigRaw, 0o600)
+
+	aeadPath := filepath.Join(dir, "db.obex-keyring.json")
+	aeadKey, _ := keyring.GenerateAEADKey(keyring.AlgAES256GCM)
+	aeadKR := keyring.AEADKeyring{
+		Active:       "db1",
+		AllowedAlgs:  []string{keyring.AlgAES256GCM},
+		RetirePolicy: keyring.RetirePolicyReencrypt,
+		Keys:         map[string]keyring.AEADKeyEntry{"db1": aeadKey},
+	}
+	aeadRaw, _ := json.Marshal(aeadKR)
+	_ = os.WriteFile(aeadPath, aeadRaw, 0o600)
+
+	assets := []inventory.Asset{
+		{
+			ID: "s1", Name: "jwt", Scope: "repo:app", Location: sigPath,
+			Slot: "sign.software", CurrentAlg: keyring.AlgEdDSA, KeyID: "k1",
+			Readiness: inventory.ReadinessHotSwap, Connector: "keyring-file",
+			Metadata: map[string]string{"keyringFile": sigPath},
+		},
+		{
+			ID: "a1", Name: "db", Scope: "repo:app", Location: aeadPath,
+			Slot: "aead", CurrentAlg: keyring.AlgAES256GCM, KeyID: "db1",
+			Readiness: inventory.ReadinessHotSwap, Connector: "keyring-file",
+			Metadata: map[string]string{"keyringFile": aeadPath},
+		},
+	}
+	_, _ = store.UpsertAssets(assets)
+
+	prof, _ := profile.Resolve("pq-hybrid-2026")
+	if _, err := BuildPlanWithOptions([]inventory.Asset{assets[0]}, prof, PlanOptions{TargetAlg: "aes-256-gcm"}); err == nil {
+		t.Fatal("expected mismatched target algorithm on signing asset to fail")
+	}
+
+	customPlan, err := BuildPlanWithOptions(assets, prof, PlanOptions{
+		SlotOverrides: map[string]string{
+			"sign.software": "ML-DSA-87",
+			"aead":          "xchacha20-poly1305",
+		},
+	})
+	if err != nil || customPlan.Automated != 2 {
+		t.Fatalf("expected 2 custom-protocol actions, got plan=%+v err=%v", customPlan, err)
+	}
+	exec := NewExecutor(store, connectors.NewDefaultRegistry())
+	rep, err := exec.ExecuteWithOptions(context.Background(), customPlan, ExecuteOptions{Actor: "ops"})
+	if err != nil || rep.Succeeded != 2 {
+		t.Fatalf("custom protocol swap failed: %+v err=%v", rep, err)
+	}
+	if rep.Results[0].RetireMode != "ttl" || rep.Results[1].RetireMode != "reencrypt" {
+		t.Fatalf("unexpected retireModes: %+v", rep.Results)
+	}
+
+	rawSig, _ := os.ReadFile(sigPath)
+	parsedSig, err := keyring.ParseSigningKeyring(rawSig)
+	if err != nil || parsedSig.Keys[parsedSig.Active].Alg != keyring.AlgMLDSA87 || len(parsedSig.Keys) != 2 {
+		t.Fatalf("expected ML-DSA-87 active + k1 in TTL grace, got %+v err=%v", parsedSig, err)
+	}
+	rawAEAD, _ := os.ReadFile(aeadPath)
+	parsedAEAD, err := keyring.ParseAEADKeyring(rawAEAD)
+	if err != nil || parsedAEAD.Keys[parsedAEAD.Active].Alg != keyring.AlgXChaCha20Poly1305 || len(parsedAEAD.Keys) != 2 {
+		t.Fatalf("expected xchacha20-poly1305 active + db1 held, got %+v err=%v", parsedAEAD, err)
+	}
+
+	snap, _ := store.LoadSnapshot()
+	lockProf, _ := profile.Resolve("symmetric-lockdown")
+	breachPlan, err := BuildPlanWithOptions(snap.Assets, lockProf, PlanOptions{Immediate: true})
+	if err != nil || breachPlan.Automated != 2 {
+		t.Fatalf("expected symmetric-lockdown to catch already-compliant keyrings with pending grace keys, got %+v err=%v", breachPlan, err)
+	}
+	breachRep, err := exec.ExecuteWithOptions(context.Background(), breachPlan, ExecuteOptions{Actor: "ir"})
+	if err != nil || breachRep.Succeeded != 2 {
+		t.Fatalf("breach purge failed: %+v err=%v", breachRep, err)
+	}
+	rawSig2, _ := os.ReadFile(sigPath)
+	parsedSig2, _ := keyring.ParseSigningKeyring(rawSig2)
+	if len(parsedSig2.Keys) != 1 {
+		t.Fatalf("expected breach lockdown to purge all non-active signing keys, got %d", len(parsedSig2.Keys))
+	}
+}

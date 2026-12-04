@@ -301,4 +301,16 @@ func TestGenerateStarterKeyringRetirePolicies(t *testing.T) {
 	if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "neg", TTL: -time.Second, WithKeyring: true, Force: true}); err == nil {
 		t.Fatal("expected negative ttl to fail")
 	}
+	if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "subsec", TTL: 500 * time.Millisecond, WithKeyring: true, Force: true}); err == nil {
+		t.Fatal("expected sub-second ttl to fail")
+	}
+	if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "nokr", RetirePolicy: "ttl", TTL: time.Hour, WithKeyring: false, Force: true}); err == nil {
+		t.Fatal("expected --retire-policy/--ttl without --with-keyring to fail")
+	}
+	for _, alg := range []string{"ES384", "HS384", "HS512", "ML-DSA-65", "ML-DSA-87", "chacha20-poly1305", "xchacha20-poly1305"} {
+		r, err := Generate(Options{Lang: "ts", Dir: dir, Name: "alg-" + strings.ToLower(alg), Alg: alg, WithKeyring: true, Force: true})
+		if err != nil || r.Alg != alg {
+			t.Fatalf("expected starter keyring for %s, got res=%+v err=%v", alg, r, err)
+		}
+	}
 }

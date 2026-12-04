@@ -167,7 +167,7 @@ class MainActivity : Activity() {
         )
         inventoryScreen = InventoryScreen(
             activity = this,
-            onSwap = { ids, dryRun, forceAll -> triggerTargetedSwap(ids, dryRun, forceAll) },
+            onSwap = { ids, dryRun, forceAll, targetAlg -> triggerTargetedSwap(ids, dryRun, forceAll, targetAlg) },
             onCancelJob = { jobController.cancelActive() },
             onOpenLastReport = { lastReport?.let { openSwapReport(it, animate = false) } },
             onCopyPath = { nodeActions.sendPath(it) },
@@ -336,17 +336,18 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun triggerTargetedSwap(ids: List<String>, dryRun: Boolean, forceAll: Boolean) {
+    private fun triggerTargetedSwap(ids: List<String>, dryRun: Boolean, forceAll: Boolean, targetAlg: String? = null) {
         if (ids.isEmpty()) return
         val exec = {
             openReportOnComplete = true
-            runSignedSwap(dryRun = dryRun, assetIds = ids, forceAll = forceAll)
+            runSignedSwap(dryRun = dryRun, assetIds = ids, forceAll = forceAll, targetAlg = targetAlg)
         }
         if (dryRun) {
             exec()
         } else {
             val unit = if (ids.size == 1) "key" else "keys"
-            val label = "${ObexTheme.profileDisplayName(selectedProfile)} · ${ids.size} $unit"
+            val algSuffix = targetAlg?.takeIf { it.isNotBlank() }?.let { " → ${ObexTheme.formatAlg(it)}" }.orEmpty()
+            val label = "${ObexTheme.profileDisplayName(selectedProfile)} · ${ids.size} $unit$algSuffix"
             BiometricGate.confirmSwap(this, label, false) { exec() }
         }
     }
@@ -439,7 +440,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun runSignedSwap(dryRun: Boolean, assetIds: List<String>, forceAll: Boolean) {
+    private fun runSignedSwap(dryRun: Boolean, assetIds: List<String>, forceAll: Boolean, targetAlg: String? = null) {
         val node = pairedNode ?: return
         val client = getClient() ?: return
         inventoryScreen.setWhisper(if (dryRun) "Running dry run…" else "Rotating…")
@@ -451,6 +452,9 @@ class MainActivity : Activity() {
                     .put("async", true)
                     .put("forceAll", forceAll)
                     .put("assetIds", JSONArray(assetIds))
+                if (!targetAlg.isNullOrBlank()) {
+                    payload.put("targetAlg", targetAlg)
+                }
                 client.signedPost("swap", "/api/v1/swap", payload, node.deviceId)
             } catch (e: Exception) {
                 openReportOnComplete = false

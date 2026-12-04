@@ -91,13 +91,13 @@ func TestKeyringFileConnectorSigningRotationAndRollback(t *testing.T) {
 	if _, kid, _, err := krFinal.Verify(oldToken); err != nil || kid != "k-old" {
 		t.Fatalf("expected old token to remain verifiable during TTL grace: err=%v kid=%s", err, kid)
 	}
-	retiredEarly, remEarly, pol, err := RetireDueKeyringFile(path, "sign.software", time.Now().UTC().Add(time.Hour), false, false, false)
-	if err != nil || len(retiredEarly) != 0 || remEarly != 1 || pol != keyring.RetirePolicyTTL {
-		t.Fatalf("expected k-old to stay in grace before TTL: retired=%v rem=%d pol=%s err=%v", retiredEarly, remEarly, pol, err)
+	earlyOut, err := RetireDueKeyringFile(path, "sign.software", time.Now().UTC().Add(time.Hour), false, false, false)
+	if err != nil || len(earlyOut.Retired) != 0 || earlyOut.Remaining != 1 || earlyOut.Policy != keyring.RetirePolicyTTL {
+		t.Fatalf("expected k-old to stay in grace before TTL: out=%+v err=%v", earlyOut, err)
 	}
-	retiredDue, remDue, _, err := RetireDueKeyringFile(path, "sign.software", time.Now().UTC().Add(25*time.Hour), false, false, false)
-	if err != nil || len(retiredDue) != 1 || retiredDue[0] != "k-old" || remDue != 0 {
-		t.Fatalf("expected k-old to retire after TTL: retired=%v rem=%d err=%v", retiredDue, remDue, err)
+	dueOut, err := RetireDueKeyringFile(path, "sign.software", time.Now().UTC().Add(25*time.Hour), false, false, false)
+	if err != nil || len(dueOut.Retired) != 1 || dueOut.Retired[0] != "k-old" || dueOut.Remaining != 0 {
+		t.Fatalf("expected k-old to retire after TTL: out=%+v err=%v", dueOut, err)
 	}
 	rawPruned, _ := os.ReadFile(path)
 	krPruned, _ := keyring.ParseSigningKeyring(rawPruned)
@@ -210,13 +210,13 @@ func TestKeyringFileConnectorAEADRotation(t *testing.T) {
 	if pt, kid, err := parsed.Open(sealedOld, []byte("aad")); err != nil || string(pt) != "secret-payload" || kid != "aead-1" {
 		t.Fatalf("expected old ciphertext to open during reencrypt window: err=%v pt=%q kid=%s", err, pt, kid)
 	}
-	retNoConfirm, remNoConfirm, pol, err := RetireDueKeyringFile(path, "aead", time.Now().UTC().Add(1000*time.Hour), false, false, false)
-	if err != nil || len(retNoConfirm) != 0 || remNoConfirm != 1 || pol != keyring.RetirePolicyReencrypt {
-		t.Fatalf("expected AEAD key to remain protected without confirmReencrypted: ret=%v rem=%d pol=%s err=%v", retNoConfirm, remNoConfirm, pol, err)
+	noConfirmOut, err := RetireDueKeyringFile(path, "aead", time.Now().UTC().Add(1000*time.Hour), false, false, false)
+	if err != nil || len(noConfirmOut.Retired) != 0 || noConfirmOut.Remaining != 1 || noConfirmOut.Policy != keyring.RetirePolicyReencrypt {
+		t.Fatalf("expected AEAD key to remain protected without confirmReencrypted: out=%+v err=%v", noConfirmOut, err)
 	}
-	retConfirmed, remConfirmed, _, err := RetireDueKeyringFile(path, "aead", time.Now().UTC(), false, true, false)
-	if err != nil || len(retConfirmed) != 1 || retConfirmed[0] != "aead-1" || remConfirmed != 0 {
-		t.Fatalf("expected AEAD key to retire when confirmReencrypted=true: ret=%v rem=%d err=%v", retConfirmed, remConfirmed, err)
+	confirmedOut, err := RetireDueKeyringFile(path, "aead", time.Now().UTC(), false, true, false)
+	if err != nil || len(confirmedOut.Retired) != 1 || confirmedOut.Retired[0] != "aead-1" || confirmedOut.Remaining != 0 {
+		t.Fatalf("expected AEAD key to retire when confirmReencrypted=true: out=%+v err=%v", confirmedOut, err)
 	}
 	rawAfterConfirm, _ := os.ReadFile(path)
 	parsedAfter, _ := keyring.ParseAEADKeyring(rawAfterConfirm)
@@ -268,6 +268,55 @@ func TestKeyringFileConnectorImmediatePolicy(t *testing.T) {
 	}
 	if kr.Active != "wh-2" || len(kr.Keys) != 1 {
 		t.Fatalf("expected immediate-policy keyring to retire wh-1 immediately: %+v", kr)
+	}
+}
+
+func TestKeyringFileRejectsSymlinkAndUpdatesAllowedAlgs(t *testing.T) {
+	dir := t.TempDir()
+	realPath := filepath.Join(dir, "real.obex-keyring.json")
+	linkPath := filepath.Join(dir, "link.obex-keyring.json")
+	oldEntry, err := keyring.GenerateSigningKey(keyring.AlgES256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := keyring.SigningKeyring{
+		Active:      "k1",
+		AllowedAlgs: []string{keyring.AlgES256},
+		Keys:        map[string]keyring.SigningKeyEntry{"k1": oldEntry},
+	}
+	if err := writeJSONAtomic(realPath, initial); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realPath, linkPath); err != nil {
+		t.Skip("symlink unavailable")
+	}
+	if _, err := RetireDueKeyringFile(linkPath, "sign.software", time.Now().UTC(), false, false, true); err == nil {
+		t.Fatal("expected symlink keyring path to be rejected")
+	}
+
+	conn := &KeyringFileConnector{}
+	req := SwapRequest{
+		Asset: inventory.Asset{
+			ID: "a1", Slot: "sign.software", CurrentAlg: keyring.AlgES256,
+			Metadata: map[string]string{"keyringFile": realPath},
+		},
+		TargetAlg: keyring.AlgMLDSA87,
+		NewKeyID:  "k-mldsa87",
+	}
+	staged, err := conn.Stage(context.Background(), req)
+	if err != nil {
+		t.Fatalf("stage ML-DSA-87 failed: %v", err)
+	}
+	if err := conn.Verify(context.Background(), req, staged); err != nil {
+		t.Fatalf("verify ML-DSA-87 failed: %v", err)
+	}
+	if err := conn.Rollback(context.Background(), req, staged); err != nil {
+		t.Fatalf("rollback failed: %v", err)
+	}
+	rawRB, _ := os.ReadFile(realPath)
+	krRB, _ := keyring.ParseSigningKeyring(rawRB)
+	if len(krRB.AllowedAlgs) != 1 || krRB.AllowedAlgs[0] != keyring.AlgES256 {
+		t.Fatalf("expected rollback to restore original allowedAlgs, got %v", krRB.AllowedAlgs)
 	}
 }
 

@@ -39,12 +39,15 @@ class InventoryModelTest {
                   "connector": "keyring-file",
                   "currentAlg": "RS256",
                   "readiness": "hot-swap",
-                  "metadata": { "rotation": "auto" }
+                  "metadata": { "rotation": "auto", "retirePolicy": "ttl", "graceSeconds": "3600" }
                 }
               ],
               "plan": {
                 "byAsset": {
                   "k1": { "targetAlg": "EdDSA" }
+                },
+                "targetAlgs": {
+                  "k1": ["EdDSA", "ES256", "ES384", "ML-DSA-65", "ML-DSA-87"]
                 }
               }
             }
@@ -54,6 +57,9 @@ class InventoryModelTest {
         assertEquals("api-jwt", items[0].label)
         assertEquals(RotationMode.AUTO, items[0].rotation)
         assertEquals("EdDSA", items[0].targetAlg)
+        assertEquals(listOf("EdDSA", "ES256", "ES384", "ML-DSA-65", "ML-DSA-87"), items[0].targetAlgs)
+        assertEquals("ttl", items[0].retirePolicy)
+        assertEquals(3600L, items[0].graceSeconds)
         assertTrue(items[0].canAutoRotate)
         assertTrue(items[0].needsAction)
     }

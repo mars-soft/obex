@@ -6,6 +6,8 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.widget.Button
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -14,7 +16,7 @@ object AssetSheet {
     fun show(
         activity: Activity,
         item: InventoryItem,
-        onRotate: (ids: List<String>, dryRun: Boolean, forceAll: Boolean) -> Unit,
+        onRotate: (ids: List<String>, dryRun: Boolean, forceAll: Boolean, targetAlg: String?) -> Unit,
         onCopyPath: (String) -> Unit
     ) {
         ObexSheet.createSheet(activity) { box ->
@@ -50,15 +52,45 @@ object AssetSheet {
                 background = ObexTheme.roundedBg(activity, ObexTheme.surfaceMuted, 8)
             })
             val cur = ObexTheme.formatAlg(item.currentAlg)
-            val algText = if (item.targetAlg != null) "$cur → ${ObexTheme.formatAlg(item.targetAlg)}" else cur
-            chipRow.addView(TextView(activity).apply {
-                text = algText
+            val algBadge = TextView(activity).apply {
+                text = if (item.targetAlg != null) "$cur → ${ObexTheme.formatAlg(item.targetAlg)}" else cur
                 setTextColor(if (item.needsAction) ObexTheme.warn else ObexTheme.live)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = ObexTheme.fontMono
                 setPadding(d(10), 0, 0, 0)
-            })
+            }
+            chipRow.addView(algBadge)
             content.addView(chipRow, ObexTheme.lpMatch())
+
+            var selectedAlg: String? = item.targetAlg
+                ?: item.targetAlgs.firstOrNull { it.equals(item.currentAlg, ignoreCase = true) }
+                ?: item.targetAlgs.firstOrNull()
+            var primaryBtn: Button? = null
+            val chipViews = mutableListOf<Pair<String, TextView>>()
+
+            fun refreshProtocolSelection() {
+                val chosen = selectedAlg
+                val effectiveTarget = chosen ?: item.targetAlg
+                algBadge.text = if (effectiveTarget != null && !effectiveTarget.equals(item.currentAlg, ignoreCase = true)) {
+                    "$cur → ${ObexTheme.formatAlg(effectiveTarget)}"
+                } else {
+                    cur
+                }
+                chipViews.forEach { (alg, tv) ->
+                    val active = alg.equals(chosen, ignoreCase = true)
+                    tv.setTextColor(if (active) ObexTheme.inkDark else ObexTheme.inkDim)
+                    tv.background = ObexTheme.roundedBg(activity, if (active) ObexTheme.ink else ObexTheme.surfaceMuted, 8)
+                }
+                primaryBtn?.let { btn ->
+                    val label = when {
+                        chosen != null && !chosen.equals(item.currentAlg, ignoreCase = true) ->
+                            "Rotate to ${ObexTheme.formatAlg(chosen)}"
+                        item.needsAction -> "Rotate key"
+                        else -> "Rotate anyway"
+                    }
+                    btn.text = label
+                }
+            }
 
             if (item.purpose.isNotBlank()) {
                 addField(activity, content, "Details", item.purpose, mono = false)
@@ -87,6 +119,52 @@ object AssetSheet {
                 RotationMode.MANUAL -> if (item.kind == AssetKind.CODE) "Manual code change" else "Manual rotation"
             }
             addField(activity, content, "Rotation", capability, mono = false)
+
+            if (item.retirePolicy.isNotBlank()) {
+                val polText = when (item.retirePolicy.lowercase()) {
+                    "reencrypt" -> "Hold old key decrypt-only until DB re-encryption sweep"
+                    "immediate" -> "Immediate retirement on swap"
+                    else -> if (item.graceSeconds > 0L) "1x TTL grace (${formatGraceSeconds(item.graceSeconds)})" else "1x TTL grace (24h)"
+                }
+                addField(activity, content, "Retire policy", polText, mono = false)
+            }
+
+            if (item.canAutoRotate && item.targetAlgs.size > 1) {
+                content.addView(ObexTheme.divider(activity))
+                val pickerWrap = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, d(9), 0, d(9))
+                }
+                pickerWrap.addView(TextView(activity).apply {
+                    text = "Target protocol"
+                    setTextColor(ObexTheme.inkMute)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    setPadding(0, 0, 0, d(8))
+                })
+                val hScroll = HorizontalScrollView(activity).apply { isHorizontalScrollBarEnabled = false }
+                val strip = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                item.targetAlgs.forEachIndexed { idx, alg ->
+                    val tv = TextView(activity).apply {
+                        text = ObexTheme.formatAlg(alg)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        typeface = ObexTheme.fontMono
+                        setPadding(d(11), d(7), d(11), d(7))
+                        setOnClickListener {
+                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            selectedAlg = alg
+                            refreshProtocolSelection()
+                        }
+                    }
+                    chipViews.add(alg to tv)
+                    strip.addView(tv, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { if (idx > 0) leftMargin = d(6) })
+                }
+                hScroll.addView(strip)
+                pickerWrap.addView(hScroll, ObexTheme.lpMatch())
+                content.addView(pickerWrap, ObexTheme.lpMatch())
+            }
 
             if (item.impact.isNotBlank()) {
                 addField(activity, content, "What happens", item.impact, mono = false)
@@ -123,14 +201,17 @@ object AssetSheet {
             ).apply { bottomMargin = d(12) })
 
             if (item.canAutoRotate) {
-                val forceAll = !item.needsAction
-                val primaryLabel = if (item.needsAction) "Rotate key" else "Rotate anyway"
                 val fill = if (item.needsAction) ObexTheme.ink else ObexTheme.surfaceMuted
                 val fg = if (item.needsAction) ObexTheme.inkDark else ObexTheme.ink
-                box.addView(ObexTheme.ctaButton(activity, primaryLabel, fill, fg) {
+                val btn = ObexTheme.ctaButton(activity, if (item.needsAction) "Rotate key" else "Rotate anyway", fill, fg) {
+                    val chosen = selectedAlg?.takeIf { item.targetAlgs.size > 1 }
+                    val forceAll = !item.needsAction || chosen != null
                     (box.tag as? android.app.Dialog)?.dismiss()
-                    onRotate(listOf(item.id), false, forceAll)
-                }, ObexTheme.lpMatch(top = d(4)))
+                    onRotate(listOf(item.id), false, forceAll, chosen)
+                }
+                primaryBtn = btn
+                refreshProtocolSelection()
+                box.addView(btn, ObexTheme.lpMatch(top = d(4)))
 
                 val dry = TextView(activity).apply {
                     text = "Test first (dry run)"
@@ -140,8 +221,10 @@ object AssetSheet {
                     gravity = Gravity.CENTER
                     minimumHeight = d(44)
                     setOnClickListener {
+                        val chosen = selectedAlg?.takeIf { item.targetAlgs.size > 1 }
+                        val forceAll = !item.needsAction || chosen != null
                         (box.tag as? android.app.Dialog)?.dismiss()
-                        onRotate(listOf(item.id), true, forceAll)
+                        onRotate(listOf(item.id), true, forceAll, chosen)
                     }
                 }
                 box.addView(dry, ObexTheme.lpMatch(top = d(6)))
@@ -250,6 +333,13 @@ object AssetSheet {
         wrap.addView(hdr)
         wrap.addView(valView)
         parent.addView(wrap, ObexTheme.lpMatch())
+    }
+
+    private fun formatGraceSeconds(secs: Long): String = when {
+        secs % 86400L == 0L -> "${secs / 86400L}d"
+        secs % 3600L == 0L -> "${secs / 3600L}h"
+        secs % 60L == 0L -> "${secs / 60L}m"
+        else -> "${secs}s"
     }
 
     private fun copyText(_activity: Activity, text: String, onCopyPath: (String) -> Unit) {

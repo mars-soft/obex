@@ -40,6 +40,7 @@ type PlanSummary struct {
 	ManualBlocked int                   `json:"manualBlocked"`
 	PrimaryAction PrimaryAction         `json:"primaryAction"`
 	ByAsset       map[string]ActionHint `json:"byAsset"`
+	TargetAlgs    map[string][]string   `json:"targetAlgs,omitempty"`
 }
 
 type LiveState struct {
@@ -75,6 +76,12 @@ func (s *Server) buildLiveState() (LiveState, error) {
 			BlockedMsg: act.BlockedMsg,
 		}
 	}
+	targetAlgs := make(map[string][]string, len(snap.Assets))
+	for _, a := range snap.Assets {
+		if opts := engine.TargetAlgorithmsForAsset(a); len(opts) > 0 {
+			targetAlgs[a.ID] = opts
+		}
+	}
 	devs := s.auth.ListDevices()
 	devSummaries := make([]DeviceSummary, 0, len(devs))
 	for _, d := range devs {
@@ -107,6 +114,7 @@ func (s *Server) buildLiveState() (LiveState, error) {
 			ManualBlocked: fullPlan.ManualBlocked,
 			PrimaryAction: computePrimaryAction(fullPlan),
 			ByAsset:       byAsset,
+			TargetAlgs:    targetAlgs,
 		},
 		AuditVerified: verified,
 		RecentAudit:   audit,

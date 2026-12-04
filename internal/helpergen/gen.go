@@ -62,6 +62,16 @@ func Generate(opts Options) (Result, error) {
 		alg = keyring.AlgEdDSA
 	}
 
+	if _, err := normalizeRetirePolicy(opts.RetirePolicy); err != nil {
+		return Result{}, err
+	}
+	if opts.TTL < 0 || (opts.TTL > 0 && opts.TTL < time.Second) || opts.TTL > time.Duration(keyring.MaxGraceSeconds)*time.Second {
+		return Result{}, fmt.Errorf("obex: --ttl must be 0 or between 1s and %ds", keyring.MaxGraceSeconds)
+	}
+	if !opts.WithKeyring && (strings.TrimSpace(opts.RetirePolicy) != "" || opts.TTL != 0) {
+		return Result{}, fmt.Errorf("obex: --retire-policy and --ttl require --with-keyring")
+	}
+
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Result{}, err
 	}
@@ -140,8 +150,8 @@ func normalizeRetirePolicy(raw string) (string, error) {
 }
 
 func buildStarterKeyring(alg, rawPolicy string, ttl time.Duration) ([]byte, string, string, int64, error) {
-	if ttl < 0 {
-		return nil, "", "", 0, fmt.Errorf("obex: --ttl must be >= 0")
+	if ttl < 0 || (ttl > 0 && ttl < time.Second) || ttl > time.Duration(keyring.MaxGraceSeconds)*time.Second {
+		return nil, "", "", 0, fmt.Errorf("obex: --ttl must be 0 or between 1s and %ds", keyring.MaxGraceSeconds)
 	}
 	normPol, err := normalizeRetirePolicy(rawPolicy)
 	if err != nil {
@@ -151,8 +161,15 @@ func buildStarterKeyring(alg, rawPolicy string, ttl time.Duration) ([]byte, stri
 	_, _ = rand.Read(nonce[:])
 	kid := fmt.Sprintf("k-%s-%s", time.Now().UTC().Format("20060102"), hex.EncodeToString(nonce[:]))
 	norm := strings.ToLower(strings.TrimSpace(alg))
-	if norm == "aes-256-gcm" || norm == "aead" {
-		entry, err := keyring.GenerateAEADKey(keyring.AlgAES256GCM)
+	if norm == "aes-256-gcm" || norm == "aead" || norm == "chacha20-poly1305" || norm == "xchacha20-poly1305" {
+		canonAEAD := keyring.AlgAES256GCM
+		switch norm {
+		case "chacha20-poly1305":
+			canonAEAD = keyring.AlgChaCha20Poly1305
+		case "xchacha20-poly1305":
+			canonAEAD = keyring.AlgXChaCha20Poly1305
+		}
+		entry, err := keyring.GenerateAEADKey(canonAEAD)
 		if err != nil {
 			return nil, "", "", 0, err
 		}
@@ -160,13 +177,13 @@ func buildStarterKeyring(alg, rawPolicy string, ttl time.Duration) ([]byte, stri
 		graceSecs := int64(grace.Seconds())
 		kr := keyring.AEADKeyring{
 			Active:       kid,
-			AllowedAlgs:  []string{keyring.AlgAES256GCM},
+			AllowedAlgs:  []string{keyring.AlgAES256GCM, keyring.AlgChaCha20Poly1305, keyring.AlgXChaCha20Poly1305},
 			RetirePolicy: pol,
 			GraceSeconds: graceSecs,
 			Keys:         map[string]keyring.AEADKeyEntry{kid: entry},
 		}
 		raw, err := json.MarshalIndent(kr, "", "  ")
-		return append(raw, '\n'), keyring.AlgAES256GCM, pol, graceSecs, err
+		return append(raw, '\n'), canonAEAD, pol, graceSecs, err
 	}
 	canonAlg := keyring.AlgEdDSA
 	switch norm {
@@ -174,10 +191,20 @@ func buildStarterKeyring(alg, rawPolicy string, ttl time.Duration) ([]byte, stri
 		canonAlg = keyring.AlgEdDSA
 	case "es256", "ecdsa":
 		canonAlg = keyring.AlgES256
+	case "es384":
+		canonAlg = keyring.AlgES384
 	case "hs256", "hmac":
 		canonAlg = keyring.AlgHS256
+	case "hs384":
+		canonAlg = keyring.AlgHS384
+	case "hs512":
+		canonAlg = keyring.AlgHS512
+	case "ml-dsa-65", "mldsa65":
+		canonAlg = keyring.AlgMLDSA65
+	case "ml-dsa-87", "mldsa87":
+		canonAlg = keyring.AlgMLDSA87
 	default:
-		return nil, "", "", 0, fmt.Errorf("obex: unsupported --alg %q (use EdDSA, ES256, HS256, or aes-256-gcm)", alg)
+		return nil, "", "", 0, fmt.Errorf("obex: unsupported --alg %q (use EdDSA, ES256, ES384, HS256, HS384, HS512, ML-DSA-65, ML-DSA-87, aes-256-gcm, chacha20-poly1305, or xchacha20-poly1305)", alg)
 	}
 	entry, err := keyring.GenerateSigningKey(canonAlg)
 	if err != nil {
@@ -187,7 +214,7 @@ func buildStarterKeyring(alg, rawPolicy string, ttl time.Duration) ([]byte, stri
 	graceSecs := int64(grace.Seconds())
 	kr := keyring.SigningKeyring{
 		Active:       kid,
-		AllowedAlgs:  []string{keyring.AlgEdDSA, keyring.AlgES256, keyring.AlgHS256},
+		AllowedAlgs:  []string{keyring.AlgEdDSA, keyring.AlgES256, keyring.AlgES384, keyring.AlgHS256, keyring.AlgHS384, keyring.AlgHS512, keyring.AlgMLDSA65, keyring.AlgMLDSA87},
 		RetirePolicy: pol,
 		GraceSeconds: graceSecs,
 		Keys:         map[string]keyring.SigningKeyEntry{kid: entry},

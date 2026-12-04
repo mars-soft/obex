@@ -16,7 +16,7 @@ import android.widget.TextView
 
 class InventoryScreen(
     private val activity: Activity,
-    private val onSwap: (ids: List<String>, dryRun: Boolean, forceAll: Boolean) -> Unit,
+    private val onSwap: (ids: List<String>, dryRun: Boolean, forceAll: Boolean, targetAlg: String?) -> Unit,
     private val onCancelJob: () -> Unit,
     private val onOpenLastReport: () -> Unit,
     private val onCopyPath: (String) -> Unit,
@@ -303,7 +303,7 @@ class InventoryScreen(
         val ids = selectedIds.toList()
         if (ids.isEmpty()) return
         val forceAll = allItems.any { it.id in selectedIds && !it.needsAction }
-        onSwap(ids, dryRun, forceAll)
+        onSwap(ids, dryRun, forceAll, null)
     }
 
     private fun redraw() {
@@ -329,7 +329,7 @@ class InventoryScreen(
             allItems = allItems,
             activeKind = activeKind,
             visible = !selectMode && query.isBlank(),
-            onRotateAuto = { ids -> onSwap(ids, false, false) },
+            onRotateAuto = { ids -> onSwap(ids, false, false, null) },
             onOpenBreakGlass = onOpenBreakGlass,
             onCopyAgentBrief = onCopyAgentBrief
         )

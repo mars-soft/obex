@@ -40,11 +40,11 @@ Separate findings by `readiness`:
 ### Step 2 — Generate the single fixed-format crypto helper and starter keyring
 Run `obex helper init` once in the repository's shared crypto/lib directory:
 ```bash
-obex helper init --lang ts --dir src/lib --name app-crypto --env OBEX_KEYRING_JSON --retire-policy ttl --ttl 1h
+obex helper init --lang ts --dir src/lib --name app-crypto --env OBEX_KEYRING_JSON --with-keyring --alg EdDSA --retire-policy ttl --ttl 1h
 ```
 Supported languages: `--lang ts` (`obex-crypto.ts`), `--lang go` (`obex_crypto.go`), `--lang py` (`obex_crypto.py`).
-- Add `--with-keyring --alg EdDSA --retire-policy ttl --ttl 1h` (or `--alg aes-256-gcm --retire-policy reencrypt`) for local dev/sandbox fixtures so the keyring JSON carries explicit `retirePolicy` and `graceSeconds`.
-- If a repository already has a `*.obex-keyring.json` or Doppler keyring JSON, add `"retirePolicy"` and `"graceSeconds"` directly to the JSON so `obex scan` detects them automatically.
+- Supported algorithms: signing (`EdDSA`, `ES256`, `ES384`, `HS256`, `HS384`, `HS512`, `ML-DSA-65`, `ML-DSA-87`) and AEAD (`aes-256-gcm`, `chacha20-poly1305`, `xchacha20-poly1305`).
+- Omit `--with-keyring` (along with `--retire-policy` / `--ttl`) when only writing the helper file alongside an existing Doppler/secret-manager keyring, and add `"retirePolicy"` and `"graceSeconds"` directly to that keyring JSON so `obex scan` detects them automatically.
 
 The generated helper:
 - Marks itself with `OBEX_MANAGED_CRYPTO_HELPER` so Obex scans the keyring JSON (`hot-swap` / one-tap Auto) instead of flagging the helper code.

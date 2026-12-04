@@ -200,7 +200,7 @@ struct ContentView: View {
         case .asset(let item):
             AssetSheetView(
                 item: item,
-                onRotate: { ids, dryRun, forceAll in triggerSwap(ids: ids, dryRun: dryRun, forceAll: forceAll) },
+                onRotate: { ids, dryRun, forceAll, targetAlg in triggerSwap(ids: ids, dryRun: dryRun, forceAll: forceAll, targetAlg: targetAlg) },
                 onCopyPath: { path in Task { await sendClipboard(path) } }
             )
             .presentationDragIndicator(.hidden)
@@ -361,29 +361,34 @@ struct ContentView: View {
         }
     }
 
-    private func triggerSwap(ids: [String], dryRun: Bool, forceAll: Bool) {
+    private func triggerSwap(ids: [String], dryRun: Bool, forceAll: Bool, targetAlg: String? = nil) {
         if dryRun {
-            Task { await runSwap(ids: ids, dryRun: true, forceAll: forceAll) }
+            Task { await runSwap(ids: ids, dryRun: true, forceAll: forceAll, targetAlg: targetAlg) }
             return
         }
         Task {
             do {
-                _ = try await VaultStore.shared.authenticate(reason: "Authorize live Obex rotation (\(ids.count) item(s))")
-                await runSwap(ids: ids, dryRun: false, forceAll: forceAll)
+                let algSuffix = targetAlg.flatMap { $0.isEmpty ? nil : " → \(ObexTheme.formatAlg($0))" } ?? ""
+                _ = try await VaultStore.shared.authenticate(reason: "Authorize live Obex rotation (\(ids.count) item(s)\(algSuffix))")
+                await runSwap(ids: ids, dryRun: false, forceAll: forceAll, targetAlg: targetAlg)
             } catch {
                 showToast(error.localizedDescription)
             }
         }
     }
 
-    private func runSwap(ids: [String], dryRun: Bool, forceAll: Bool) async {
+    private func runSwap(ids: [String], dryRun: Bool, forceAll: Bool, targetAlg: String? = nil) async {
         guard let active = node, let c = client else { return }
         openReportOnComplete = true
         do {
+            var payload: [String: Any] = ["profile": selectedProfile, "dryRun": dryRun, "forceAll": forceAll, "async": true, "assetIds": ids]
+            if let alg = targetAlg, !alg.isEmpty {
+                payload["targetAlg"] = alg
+            }
             let res = try await c.signedPost(
                 action: "swap",
                 path: "/api/v1/swap",
-                jsonObject: ["profile": selectedProfile, "dryRun": dryRun, "forceAll": forceAll, "async": true, "assetIds": ids],
+                jsonObject: payload,
                 deviceId: active.deviceId
             )
             if let jid = (res["id"] as? String) ?? (res["jobId"] as? String), !jid.isEmpty {

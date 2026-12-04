@@ -78,7 +78,7 @@ export class ObexSigner {
 
   constructor(spec: SigningKeyringSpec) {
     this.active = spec.active;
-    this.allowedAlgs = spec.allowedAlgs ?? ["EdDSA", "ES256", "HS256"];
+    this.allowedAlgs = spec.allowedAlgs ?? ["EdDSA", "ES256", "ES384", "HS256", "HS384", "HS512"];
     this.keys = { ...spec.keys };
     if (!this.active || !this.keys[this.active]) {
       throw new Error("obex: signing keyring missing active key");
@@ -100,15 +100,17 @@ export class ObexSigner {
     const body = bodyBuf.toString("base64url");
     const signingInput = header + "." + body;
     let sig: Buffer;
-    if (entry.alg === "HS256") {
-      if (!entry.secret) throw new Error("obex: missing HS256 secret");
-      sig = createHmac("sha256", Buffer.from(entry.secret, "base64url")).update(signingInput).digest();
+    if (entry.alg === "HS256" || entry.alg === "HS384" || entry.alg === "HS512") {
+      if (!entry.secret) throw new Error("obex: missing HMAC secret");
+      const hashAlg = entry.alg === "HS384" ? "sha384" : entry.alg === "HS512" ? "sha512" : "sha256";
+      sig = createHmac(hashAlg, Buffer.from(entry.secret, "base64url")).update(signingInput).digest();
     } else if (entry.alg === "EdDSA") {
       if (!entry.privatePem) throw new Error("obex: missing EdDSA privatePem");
       sig = cryptoSign(null, Buffer.from(signingInput, "utf8"), createPrivateKey(entry.privatePem));
-    } else if (entry.alg === "ES256") {
-      if (!entry.privatePem) throw new Error("obex: missing ES256 privatePem");
-      sig = cryptoSign("sha256", Buffer.from(signingInput, "utf8"), {
+    } else if (entry.alg === "ES256" || entry.alg === "ES384") {
+      if (!entry.privatePem) throw new Error("obex: missing ECDSA privatePem");
+      const hashAlg = entry.alg === "ES384" ? "sha384" : "sha256";
+      sig = cryptoSign(hashAlg, Buffer.from(signingInput, "utf8"), {
         key: createPrivateKey(entry.privatePem),
         dsaEncoding: "ieee-p1363",
       });
@@ -149,16 +151,18 @@ export class ObexSigner {
     const signingInput = hdrB64 + "." + bodyB64;
     const sig = Buffer.from(sigB64, "base64url");
     let valid = false;
-    if (entry.alg === "HS256") {
-      if (!entry.secret) throw new Error("obex: missing HS256 secret");
-      const want = createHmac("sha256", Buffer.from(entry.secret, "base64url")).update(signingInput).digest();
+    if (entry.alg === "HS256" || entry.alg === "HS384" || entry.alg === "HS512") {
+      if (!entry.secret) throw new Error("obex: missing HMAC secret");
+      const hashAlg = entry.alg === "HS384" ? "sha384" : entry.alg === "HS512" ? "sha512" : "sha256";
+      const want = createHmac(hashAlg, Buffer.from(entry.secret, "base64url")).update(signingInput).digest();
       valid = want.length === sig.length && timingSafeEqual(want, sig);
     } else if (entry.alg === "EdDSA") {
       const pub = entry.publicPem ? createPublicKey(entry.publicPem) : createPublicKey(createPrivateKey(entry.privatePem!));
       valid = cryptoVerify(null, Buffer.from(signingInput, "utf8"), pub, sig);
-    } else if (entry.alg === "ES256") {
+    } else if (entry.alg === "ES256" || entry.alg === "ES384") {
+      const hashAlg = entry.alg === "ES384" ? "sha384" : "sha256";
       const pub = entry.publicPem ? createPublicKey(entry.publicPem) : createPublicKey(createPrivateKey(entry.privatePem!));
-      valid = cryptoVerify("sha256", Buffer.from(signingInput, "utf8"), { key: pub, dsaEncoding: "ieee-p1363" }, sig);
+      valid = cryptoVerify(hashAlg, Buffer.from(signingInput, "utf8"), { key: pub, dsaEncoding: "ieee-p1363" }, sig);
     }
     if (!valid) throw new Error("obex: invalid signature");
     const rawBody = Buffer.from(bodyB64, "base64url").toString("utf8");
@@ -173,7 +177,7 @@ export class ObexCipher {
 
   constructor(spec: AEADKeyringSpec) {
     this.active = spec.active;
-    this.allowedAlgs = spec.allowedAlgs ?? ["aes-256-gcm"];
+    this.allowedAlgs = spec.allowedAlgs ?? ["aes-256-gcm", "chacha20-poly1305"];
     this.keys = { ...spec.keys };
     if (!this.active || !this.keys[this.active]) {
       throw new Error("obex: aead keyring missing active key");
@@ -182,14 +186,14 @@ export class ObexCipher {
 
   sealData(plaintext: Buffer | string, aad = ""): string {
     const entry = this.keys[this.active];
-    if (!entry || entry.alg !== "aes-256-gcm" || !this.allowedAlgs.includes(entry.alg)) {
+    if (!entry || (entry.alg !== "aes-256-gcm" && entry.alg !== "chacha20-poly1305") || !this.allowedAlgs.includes(entry.alg)) {
       throw new Error("obex: disallowed aead alg");
     }
     const rawKey = Buffer.from(entry.key, "base64url");
     if (rawKey.length !== 32) throw new Error("obex: invalid 32-byte key");
     const nonce = randomBytes(GCM_NONCE_BYTES);
-    const cipher = createCipheriv("aes-256-gcm", rawKey, nonce);
-    if (aad) cipher.setAAD(Buffer.from(aad, "utf8"));
+    const cipher = createCipheriv(entry.alg, rawKey, nonce, { authTagLength: GCM_TAG_BYTES });
+    if (aad) cipher.setAAD(Buffer.from(aad, "utf8"), { plaintextLength: Buffer.isBuffer(plaintext) ? plaintext.length : Buffer.byteLength(plaintext, "utf8") });
     const pt = Buffer.isBuffer(plaintext) ? plaintext : Buffer.from(plaintext, "utf8");
     const ct = Buffer.concat([cipher.update(pt), cipher.final()]);
     const tag = cipher.getAuthTag();
@@ -207,7 +211,7 @@ export class ObexCipher {
     }
     const [, alg, kid, nonceB64, ctB64, tagB64] = parts;
     const entry = Object.prototype.hasOwnProperty.call(this.keys, kid) ? this.keys[kid] : undefined;
-    if (!entry || entry.alg !== "aes-256-gcm" || entry.alg !== alg || !this.allowedAlgs.includes(alg)) {
+    if (!entry || (entry.alg !== "aes-256-gcm" && entry.alg !== "chacha20-poly1305") || entry.alg !== alg || !this.allowedAlgs.includes(alg)) {
       throw new Error("obex: unknown key or disallowed alg");
     }
     const rawKey = Buffer.from(entry.key, "base64url");
@@ -218,8 +222,8 @@ export class ObexCipher {
     if (nonce.length !== GCM_NONCE_BYTES || tag.length !== GCM_TAG_BYTES) {
       throw new Error("obex: malformed nonce or tag");
     }
-    const decipher = createDecipheriv("aes-256-gcm", rawKey, nonce);
-    if (aad) decipher.setAAD(Buffer.from(aad, "utf8"));
+    const decipher = createDecipheriv(entry.alg, rawKey, nonce, { authTagLength: GCM_TAG_BYTES });
+    if (aad) decipher.setAAD(Buffer.from(aad, "utf8"), { plaintextLength: ct.length });
     decipher.setAuthTag(tag);
     return { plaintext: Buffer.concat([decipher.update(ct), decipher.final()]), keyId: kid, alg };
   }

@@ -130,6 +130,9 @@ func (m *JobManager) Start(plan engine.SwapPlan, actor string, dryRun bool, inte
 }
 
 func (m *JobManager) StartWithOptions(plan engine.SwapPlan, opts SwapOptions) (*activeSwapJob, error) {
+	if plan.ProfileName == "symmetric-lockdown" {
+		opts.Immediate = true
+	}
 	m.mu.Lock()
 	if m.active != nil {
 		id := m.active.snap.ID

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mars-soft/obex/pkg/keyring"
@@ -13,12 +15,52 @@ import (
 
 type KeyringFileConnector struct{}
 
+var (
+	keyringLocksMu sync.Mutex
+	keyringLocks   = map[string]*sync.Mutex{}
+)
+
+func lockKeyringPath(path string) func() {
+	clean := filepath.Clean(path)
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = abs
+	}
+	keyringLocksMu.Lock()
+	mu, ok := keyringLocks[clean]
+	if !ok {
+		mu = &sync.Mutex{}
+		keyringLocks[clean] = mu
+	}
+	keyringLocksMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+func rejectSymlink(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("obex: refusing to operate on symlink keyring path %s", path)
+	}
+	return nil
+}
+
 func (c *KeyringFileConnector) Name() string { return "keyring-file" }
 
 func (c *KeyringFileConnector) Stage(_ context.Context, req SwapRequest) (PhaseResult, error) {
 	path := req.Asset.Metadata["keyringFile"]
 	if path == "" {
 		return PhaseResult{}, fmt.Errorf("obex: asset %s missing metadata.keyringFile", req.Asset.ID)
+	}
+	unlock := lockKeyringPath(path)
+	defer unlock()
+	if err := rejectSymlink(path); err != nil {
+		return PhaseResult{}, err
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -37,6 +79,8 @@ func (c *KeyringFileConnector) Stage(_ context.Context, req SwapRequest) (PhaseR
 		if req.DryRun {
 			return PhaseResult{Detail: fmt.Sprintf("dry-run stage AEAD %s (%s) in %s", req.NewKeyID, req.TargetAlg, path)}, nil
 		}
+		origAllowed, _ := json.Marshal(kr.AllowedAlgs)
+		kr.AllowedAlgs = ensureAlgAllowed(kr.AllowedAlgs, req.TargetAlg)
 		if err := kr.Stage(req.NewKeyID, entry); err != nil {
 			return PhaseResult{}, err
 		}
@@ -45,7 +89,7 @@ func (c *KeyringFileConnector) Stage(_ context.Context, req SwapRequest) (PhaseR
 		}
 		return PhaseResult{
 			Detail:   fmt.Sprintf("staged AEAD key %s (%s) alongside %s", req.NewKeyID, req.TargetAlg, oldActive),
-			Material: map[string]string{"oldActive": oldActive, "path": path, "kind": "aead"},
+			Material: map[string]string{"oldActive": oldActive, "path": path, "kind": "aead", "origAllowedAlgs": string(origAllowed)},
 		}, nil
 	}
 
@@ -61,6 +105,8 @@ func (c *KeyringFileConnector) Stage(_ context.Context, req SwapRequest) (PhaseR
 	if req.DryRun {
 		return PhaseResult{Detail: fmt.Sprintf("dry-run stage signing %s (%s) in %s", req.NewKeyID, req.TargetAlg, path)}, nil
 	}
+	origAllowed, _ := json.Marshal(kr.AllowedAlgs)
+	kr.AllowedAlgs = ensureAlgAllowed(kr.AllowedAlgs, req.TargetAlg)
 	if err := kr.Stage(req.NewKeyID, entry); err != nil {
 		return PhaseResult{}, err
 	}
@@ -69,7 +115,7 @@ func (c *KeyringFileConnector) Stage(_ context.Context, req SwapRequest) (PhaseR
 	}
 	return PhaseResult{
 		Detail:   fmt.Sprintf("staged signing key %s (%s) alongside %s", req.NewKeyID, req.TargetAlg, oldActive),
-		Material: map[string]string{"oldActive": oldActive, "path": path, "kind": "signing"},
+		Material: map[string]string{"oldActive": oldActive, "path": path, "kind": "signing", "origAllowedAlgs": string(origAllowed)},
 	}, nil
 }
 
@@ -78,6 +124,11 @@ func (c *KeyringFileConnector) Promote(_ context.Context, req SwapRequest, stage
 		return PhaseResult{Detail: "dry-run promote " + req.NewKeyID}, nil
 	}
 	path := staged.Material["path"]
+	unlock := lockKeyringPath(path)
+	defer unlock()
+	if err := rejectSymlink(path); err != nil {
+		return PhaseResult{}, err
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return PhaseResult{}, err
@@ -106,7 +157,13 @@ func (c *KeyringFileConnector) Verify(_ context.Context, req SwapRequest, staged
 	if req.DryRun {
 		return nil
 	}
-	raw, err := os.ReadFile(staged.Material["path"])
+	path := staged.Material["path"]
+	unlock := lockKeyringPath(path)
+	defer unlock()
+	if err := rejectSymlink(path); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
@@ -152,17 +209,15 @@ func (c *KeyringFileConnector) Verify(_ context.Context, req SwapRequest, staged
 
 func (c *KeyringFileConnector) Retire(_ context.Context, req SwapRequest, staged PhaseResult) (PhaseResult, error) {
 	if req.DryRun {
-		pol, _ := keyring.EffectivePolicy(req.Asset.Metadata["retirePolicy"], 0, req.Asset.Slot == "aead")
-		if req.Immediate || pol == keyring.RetirePolicyImmediate {
-			return PhaseResult{Detail: "dry-run retire old key immediately"}, nil
-		}
-		if pol == keyring.RetirePolicyReencrypt {
-			return PhaseResult{Detail: "dry-run keep old key for decrypt-only until DB re-encryption sweep"}, nil
-		}
-		return PhaseResult{Detail: "dry-run keep old key for 1x TTL grace window"}, nil
+		return dryRunKeyringRetire(req), nil
 	}
 	path := staged.Material["path"]
 	oldActive := staged.Material["oldActive"]
+	unlock := lockKeyringPath(path)
+	defer unlock()
+	if err := rejectSymlink(path); err != nil {
+		return PhaseResult{}, err
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return PhaseResult{}, err
@@ -174,99 +229,46 @@ func (c *KeyringFileConnector) Retire(_ context.Context, req SwapRequest, staged
 			return PhaseResult{}, err
 		}
 		pol, grace := keyring.EffectivePolicy(kr.RetirePolicy, kr.GraceSeconds, true)
-		if req.Immediate {
-			retired, _ := kr.RetireDue(now, true, true)
-			if len(retired) == 0 {
-				return PhaseResult{Detail: "no previous AEAD keys to revoke"}, nil
-			}
-			return PhaseResult{Detail: fmt.Sprintf("revoked %d previous AEAD key(s) immediately: %s", len(retired), strings.Join(retired, ", "))}, writeJSONAtomic(path, kr)
-		}
-		if pol == keyring.RetirePolicyImmediate {
-			if err := kr.Retire(oldActive); err != nil {
-				return PhaseResult{}, err
-			}
-			return PhaseResult{Detail: "retired AEAD key " + oldActive + " immediately"}, writeJSONAtomic(path, kr)
-		}
-		if pol == keyring.RetirePolicyReencrypt {
-			if err := kr.MarkRetiring(oldActive, time.Time{}); err != nil {
-				return PhaseResult{}, err
-			}
-			return PhaseResult{Detail: "kept AEAD key " + oldActive + " for decrypt-only until DB re-encryption sweep"}, writeJSONAtomic(path, kr)
-		}
-		if req.GracePeriod > 0 {
-			grace = req.GracePeriod
-		}
-		until := now.Add(grace)
-		if err := kr.MarkRetiring(oldActive, until); err != nil {
+		detail, mode, err := applyAEADRetire(kr, oldActive, pol, grace, req, now)
+		if err != nil {
 			return PhaseResult{}, err
 		}
-		return PhaseResult{Detail: fmt.Sprintf("kept AEAD key %s for decrypt-only until %s (%s grace)", oldActive, until.Format(time.RFC3339), grace)}, writeJSONAtomic(path, kr)
+		if err := writeJSONAtomic(path, kr); err != nil {
+			return PhaseResult{}, err
+		}
+		cnt, earliest := kr.RetiringSummary()
+		return PhaseResult{
+			Detail: detail,
+			Material: map[string]string{
+				"retireMode":    mode,
+				"retiringCount": fmt.Sprintf("%d", cnt),
+				"retireAfter":   earliest,
+				"activeKid":     kr.Active,
+			},
+		}, nil
 	}
 	kr, err := keyring.ParseSigningKeyring(raw)
 	if err != nil {
 		return PhaseResult{}, err
 	}
 	pol, grace := keyring.EffectivePolicy(kr.RetirePolicy, kr.GraceSeconds, false)
-	if req.Immediate {
-		retired, _ := kr.RetireDue(now, true, true)
-		if len(retired) == 0 {
-			return PhaseResult{Detail: "no previous signing keys to revoke"}, nil
-		}
-		return PhaseResult{Detail: fmt.Sprintf("revoked %d previous signing key(s) immediately: %s", len(retired), strings.Join(retired, ", "))}, writeJSONAtomic(path, kr)
-	}
-	if pol == keyring.RetirePolicyImmediate {
-		if err := kr.Retire(oldActive); err != nil {
-			return PhaseResult{}, err
-		}
-		return PhaseResult{Detail: "retired signing key " + oldActive + " immediately"}, writeJSONAtomic(path, kr)
-	}
-	if pol == keyring.RetirePolicyReencrypt {
-		if err := kr.MarkRetiring(oldActive, time.Time{}); err != nil {
-			return PhaseResult{}, err
-		}
-		return PhaseResult{Detail: "kept signing key " + oldActive + " until confirmed"}, writeJSONAtomic(path, kr)
-	}
-	if req.GracePeriod > 0 {
-		grace = req.GracePeriod
-	}
-	until := now.Add(grace)
-	if err := kr.MarkRetiring(oldActive, until); err != nil {
+	detail, mode, err := applySigningRetire(kr, oldActive, pol, grace, req, now)
+	if err != nil {
 		return PhaseResult{}, err
 	}
-	return PhaseResult{Detail: fmt.Sprintf("kept signing key %s for verify-only until %s (%s TTL grace)", oldActive, until.Format(time.RFC3339), grace)}, writeJSONAtomic(path, kr)
-}
-
-func RetireDueKeyringFile(path, slot string, now time.Time, dryRun, confirmReencrypted, force bool) ([]string, int, string, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, 0, "", err
+	if err := writeJSONAtomic(path, kr); err != nil {
+		return PhaseResult{}, err
 	}
-	if slot == "aead" {
-		kr, err := keyring.ParseAEADKeyring(raw)
-		if err != nil {
-			return nil, 0, "", err
-		}
-		pol, _ := keyring.EffectivePolicy(kr.RetirePolicy, kr.GraceSeconds, true)
-		retired, remaining := kr.RetireDue(now, confirmReencrypted, force)
-		if !dryRun && len(retired) > 0 {
-			if err := writeJSONAtomic(path, kr); err != nil {
-				return nil, remaining, pol, err
-			}
-		}
-		return retired, remaining, pol, nil
-	}
-	kr, err := keyring.ParseSigningKeyring(raw)
-	if err != nil {
-		return nil, 0, "", err
-	}
-	pol, _ := keyring.EffectivePolicy(kr.RetirePolicy, kr.GraceSeconds, false)
-	retired, remaining := kr.RetireDue(now, confirmReencrypted, force)
-	if !dryRun && len(retired) > 0 {
-		if err := writeJSONAtomic(path, kr); err != nil {
-			return nil, remaining, pol, err
-		}
-	}
-	return retired, remaining, pol, nil
+	cnt, earliest := kr.RetiringSummary()
+	return PhaseResult{
+		Detail: detail,
+		Material: map[string]string{
+			"retireMode":    mode,
+			"retiringCount": fmt.Sprintf("%d", cnt),
+			"retireAfter":   earliest,
+			"activeKid":     kr.Active,
+		},
+	}, nil
 }
 
 func (c *KeyringFileConnector) Rollback(_ context.Context, req SwapRequest, staged PhaseResult) error {
@@ -275,6 +277,11 @@ func (c *KeyringFileConnector) Rollback(_ context.Context, req SwapRequest, stag
 	}
 	path := staged.Material["path"]
 	oldActive := staged.Material["oldActive"]
+	unlock := lockKeyringPath(path)
+	defer unlock()
+	if err := rejectSymlink(path); err != nil {
+		return err
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -286,6 +293,12 @@ func (c *KeyringFileConnector) Rollback(_ context.Context, req SwapRequest, stag
 		}
 		_ = kr.Promote(oldActive)
 		_ = kr.Retire(req.NewKeyID)
+		if orig := staged.Material["origAllowedAlgs"]; orig != "" {
+			var restored []string
+			if err := json.Unmarshal([]byte(orig), &restored); err == nil {
+				kr.AllowedAlgs = restored
+			}
+		}
 		return writeJSONAtomic(path, kr)
 	}
 	kr, err := keyring.ParseSigningKeyring(raw)
@@ -294,17 +307,64 @@ func (c *KeyringFileConnector) Rollback(_ context.Context, req SwapRequest, stag
 	}
 	_ = kr.Promote(oldActive)
 	_ = kr.Retire(req.NewKeyID)
+	if orig := staged.Material["origAllowedAlgs"]; orig != "" {
+		var restored []string
+		if err := json.Unmarshal([]byte(orig), &restored); err == nil {
+			kr.AllowedAlgs = restored
+		}
+	}
 	return writeJSONAtomic(path, kr)
 }
 
+func ensureAlgAllowed(allowed []string, target string) []string {
+	if len(allowed) == 0 || strings.TrimSpace(target) == "" {
+		return allowed
+	}
+	for _, a := range allowed {
+		if a == target {
+			return allowed
+		}
+	}
+	return append(allowed, target)
+}
+
 func writeJSONAtomic(path string, v any) error {
+	if err := rejectSymlink(path); err != nil {
+		return err
+	}
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(path), ".obex-keyring-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmpPath := f.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	ok = true
+	return nil
 }

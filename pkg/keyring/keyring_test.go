@@ -2,7 +2,9 @@ package keyring
 
 import (
 	"bytes"
+	"encoding/json"
 	"testing"
+	"time"
 )
 
 func TestAEADThreePhaseRotation(t *testing.T) {
@@ -117,5 +119,90 @@ func TestSigningAlgorithmHotSwap(t *testing.T) {
 	kr.AllowedAlgs = []string{AlgEdDSA, AlgES256}
 	if _, _, _, err := kr.Verify(tokHS); err == nil {
 		t.Fatal("expected banned HS256 token to be rejected")
+	}
+}
+
+func TestExpandedSigningAndAEADAlgorithms(t *testing.T) {
+	for _, alg := range []string{AlgEdDSA, AlgES256, AlgES384, AlgHS256, AlgHS384, AlgHS512, AlgMLDSA65, AlgMLDSA87} {
+		entry, err := GenerateSigningKey(alg)
+		if err != nil {
+			t.Fatalf("GenerateSigningKey(%s): %v", alg, err)
+		}
+		kr := &SigningKeyring{Active: "k1", Keys: map[string]SigningKeyEntry{"k1": entry}}
+		tok, err := kr.Sign([]byte(`{"alg":"` + alg + `"}`))
+		if err != nil {
+			t.Fatalf("Sign(%s): %v", alg, err)
+		}
+		body, kid, gotAlg, err := kr.Verify(tok)
+		if err != nil || kid != "k1" || gotAlg != alg || !bytes.Contains(body, []byte(alg)) {
+			t.Fatalf("Verify(%s): body=%q kid=%s alg=%s err=%v", alg, body, kid, gotAlg, err)
+		}
+	}
+
+	for _, alg := range []string{AlgAES256GCM, AlgChaCha20Poly1305, AlgXChaCha20Poly1305} {
+		entry, err := GenerateAEADKey(alg)
+		if err != nil {
+			t.Fatalf("GenerateAEADKey(%s): %v", alg, err)
+		}
+		kr := &AEADKeyring{Active: "a1", Keys: map[string]AEADKeyEntry{"a1": entry}}
+		env, err := kr.Seal([]byte("payload-"+alg), []byte("aad"))
+		if err != nil {
+			t.Fatalf("Seal(%s): %v", alg, err)
+		}
+		pt, kid, err := kr.Open(env, []byte("aad"))
+		if err != nil || kid != "a1" || string(pt) != "payload-"+alg {
+			t.Fatalf("Open(%s): pt=%q kid=%s err=%v", alg, pt, kid, err)
+		}
+	}
+}
+
+func TestRetirePolicyValidationOverflowAndChronology(t *testing.T) {
+	aeadEntry, _ := GenerateAEADKey(AlgAES256GCM)
+	badPolRaw, _ := json.Marshal(AEADKeyring{
+		Active:       "a1",
+		RetirePolicy: "re-encrypt",
+		Keys:         map[string]AEADKeyEntry{"a1": aeadEntry},
+	})
+	if _, err := ParseAEADKeyring(badPolRaw); err == nil {
+		t.Fatal("expected unknown retirePolicy on AEAD keyring to fail")
+	}
+	if pol, _ := EffectivePolicy("re-encrypt", 0, true); pol != RetirePolicyReencrypt {
+		t.Fatalf("expected EffectivePolicy to fail closed to reencrypt for AEAD, got %s", pol)
+	}
+
+	overflowRaw, _ := json.Marshal(AEADKeyring{
+		Active:       "a1",
+		RetirePolicy: RetirePolicyTTL,
+		GraceSeconds: 10000000000,
+		Keys:         map[string]AEADKeyEntry{"a1": aeadEntry},
+	})
+	if _, err := ParseAEADKeyring(overflowRaw); err == nil {
+		t.Fatal("expected overflow graceSeconds to fail ParseAEADKeyring")
+	}
+
+	k1, _ := GenerateSigningKey(AlgEdDSA)
+	k2, _ := GenerateSigningKey(AlgEdDSA)
+	k3, _ := GenerateSigningKey(AlgEdDSA)
+	k2.RetireAfter = "2026-12-04T00:00:00-05:00"
+	k3.RetireAfter = "2026-12-04T02:00:00Z"
+	kr := &SigningKeyring{
+		Active: "k1",
+		Keys:   map[string]SigningKeyEntry{"k1": k1, "k2": k2, "k3": k3},
+	}
+	cnt, earliest := kr.RetiringSummary()
+	if cnt != 2 || earliest != "2026-12-04T02:00:00Z" {
+		t.Fatalf("expected chronological UTC earliest 2026-12-04T02:00:00Z, got cnt=%d earliest=%q", cnt, earliest)
+	}
+	if err := kr.Promote("k2"); err != nil {
+		t.Fatal(err)
+	}
+	if kr.Keys["k2"].RetireAfter != "" {
+		t.Fatalf("expected Promote to clear RetireAfter, got %q", kr.Keys["k2"].RetireAfter)
+	}
+	if err := kr.MarkRetiring("k3", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if kr.Keys["k3"].RetireAfter != "" {
+		t.Fatalf("expected zero-time MarkRetiring to clear RetireAfter, got %q", kr.Keys["k3"].RetireAfter)
 	}
 }

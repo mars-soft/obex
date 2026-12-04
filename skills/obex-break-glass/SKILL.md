@@ -55,8 +55,8 @@ Use this sequence when migrating away from RSA, ECDSA, Ed25519, and classical X2
 
 1. **Discover & plan PQ eviction:**
    Run `obex discover` followed by `obex plan -profile pqc-evict-2026` (or `obex plan -profile symmetric-lockdown`) to identify every non-compliant signing, KEX, and backup asset across repos, hosts, Doppler, and 1Password.
-2. **Keyring swap (`ML-DSA-65` / `HS256`):**
-   Preview managed `*.obex-keyring.json` rotations with `obex swap -profile pqc-evict-2026` (dry-run by default), then run `obex swap -profile pqc-evict-2026 -dry-run=false` (optionally scoped with `-scope` or `-asset`, or `-profile symmetric-lockdown` for `HS256`). Because `obex swap -dry-run=false` stages, verifies a canary, promotes, and immediately retires the old key in one pass, coordinate rollout windows or preserve/drain in-flight tokens before retiring keys on multi-node services.
+2. **Keyring swap (`ML-DSA-65` / `ML-DSA-87` / `HS256`):**
+   Preview managed `*.obex-keyring.json` rotations with `obex swap -profile pqc-evict-2026` (dry-run by default), then run `obex swap -profile pqc-evict-2026 -dry-run=false` (optionally scoped with `-scope`, `-asset`, or `-alg`). Planned swaps honor each keyring's `retirePolicy` (`ttl` keeps previous signing keys verify-only for 1× TTL; `reencrypt` holds AEAD decrypt keys until `obex retire -confirm-reencrypted`). During an active breach, `-profile symmetric-lockdown` or `-immediate` overrides grace windows and revokes all non-active keys immediately.
 3. **Pre-rotation prerequisite check for PQ `age` backups (`age-x25519` -> `age-x25519-pq`):**
    Use the `doppler-age-pq-backup` starter playbook and follow this exact order **before** rotating backup secrets:
    - Verify target hosts and bootstrap/backup scripts install checksum-pinned **`age v1.4.0+`** (PQ by default; distro `apt` packages are often pre-PQ and fail to decrypt PQ archives).

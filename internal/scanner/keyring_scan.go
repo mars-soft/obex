@@ -31,7 +31,7 @@ func hasAEADKeyField(raw []byte) bool {
 
 func isKnownSigningAlg(alg string) bool {
 	switch strings.ToUpper(strings.TrimSpace(alg)) {
-	case "HS256", "HS384", "HS512", "EDDSA", "ES256", "ES384", "ES512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ML-DSA-65":
+	case "HS256", "HS384", "HS512", "EDDSA", "ES256", "ES384", "ES512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ML-DSA-65", "ML-DSA-87":
 		return true
 	default:
 		return false
@@ -46,8 +46,14 @@ func keyringImpactText(isAEAD bool, policy string, grace time.Duration) string {
 		}
 		return "Stages new signing key, verifies sign/verify canary, promotes active key, and retires old key immediately."
 	case keyring.RetirePolicyReencrypt:
-		return "Stages new 256-bit AEAD key, verifies seal/open canary, promotes active key, and keeps previous key for decrypt-only until DB re-encryption sweep completes."
+		if isAEAD {
+			return "Stages new 256-bit AEAD key, verifies seal/open canary, promotes active key, and keeps previous key for decrypt-only until DB re-encryption sweep completes."
+		}
+		return "Stages new signing key, verifies sign/verify canary, promotes active key, and keeps previous key verify-only until explicitly confirmed."
 	default:
+		if isAEAD {
+			return fmt.Sprintf("Stages new 256-bit AEAD key, verifies seal/open canary, promotes active key, and keeps previous key decrypt-only for %s (1x TTL grace).", grace)
+		}
 		return fmt.Sprintf("Stages new signing key, verifies sign/verify canary, promotes active key, and keeps previous key verify-only for %s (1x TTL grace).", grace)
 	}
 }

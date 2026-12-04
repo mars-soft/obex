@@ -47,6 +47,8 @@ final class ObexMobileTests: XCTestCase {
                         "kind": "key",
                         "rotation": "auto",
                         "label": "api-jwt",
+                        "retirePolicy": "ttl",
+                        "graceSeconds": "3600",
                         "count": 2,
                     ],
                 ],
@@ -68,6 +70,10 @@ final class ObexMobileTests: XCTestCase {
                 "byAsset": [
                     "kr-1": ["targetAlg": "EdDSA", "automated": true],
                 ],
+                "targetAlgs": [
+                    "kr-1": ["EdDSA", "ES256", "ES384", "ML-DSA-65", "ML-DSA-87"],
+                    "kr-2": ["aes-256-gcm", "chacha20-poly1305", "xchacha20-poly1305"],
+                ],
             ],
         ]
         let items = InventoryParser.parse(state: state)
@@ -75,8 +81,16 @@ final class ObexMobileTests: XCTestCase {
         XCTAssertTrue(items[0].needsAction)
         XCTAssertTrue(items[0].canAutoRotate)
         XCTAssertEqual(items[0].targetAlg, "EdDSA")
+        XCTAssertEqual(items[0].targetAlgs, ["EdDSA", "ES256", "ES384", "ML-DSA-65", "ML-DSA-87"])
+        XCTAssertEqual(items[0].retirePolicy, "ttl")
+        XCTAssertEqual(items[0].graceSeconds, 3600)
         XCTAssertFalse(items[1].needsAction)
         XCTAssertTrue(items[1].canAutoRotate)
+        XCTAssertEqual(items[1].targetAlgs, ["aes-256-gcm", "chacha20-poly1305", "xchacha20-poly1305"])
+        XCTAssertEqual(ObexTheme.formatAlg("ES384"), "ECDSA-384")
+        XCTAssertEqual(ObexTheme.formatAlg("HS512"), "HMAC-512")
+        XCTAssertEqual(ObexTheme.formatAlg("chacha20-poly1305"), "ChaCha20")
+        XCTAssertEqual(ObexTheme.formatAlg("ML-DSA-87"), "ML-DSA-87")
     }
 
     func testDeviceMacDerivationAndVerificationMatchesGoVectors() throws {
