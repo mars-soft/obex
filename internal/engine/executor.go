@@ -57,7 +57,24 @@ func (e *Executor) SetPhaseObserver(fn func(PhaseEvent)) {
 	e.onPhase = fn
 }
 
+type ExecuteOptions struct {
+	Actor       string
+	DryRun      bool
+	Immediate   bool
+	GracePeriod time.Duration
+}
+
 func (e *Executor) Execute(ctx context.Context, plan SwapPlan, actor string, dryRun bool) (ExecutionReport, error) {
+	return e.ExecuteWithOptions(ctx, plan, ExecuteOptions{
+		Actor:     actor,
+		DryRun:    dryRun,
+		Immediate: plan.ProfileName == "symmetric-lockdown",
+	})
+}
+
+func (e *Executor) ExecuteWithOptions(ctx context.Context, plan SwapPlan, opts ExecuteOptions) (ExecutionReport, error) {
+	actor := opts.Actor
+	dryRun := opts.DryRun
 	report := ExecutionReport{
 		ProfileName: plan.ProfileName,
 		DryRun:      dryRun,
@@ -86,7 +103,7 @@ func (e *Executor) Execute(ctx context.Context, plan SwapPlan, actor string, dry
 			continue
 		}
 
-		res := e.runThreePhase(ctx, act, actor, dryRun)
+		res := e.runThreePhase(ctx, act, opts)
 		report.Results = append(report.Results, res)
 		if res.Status == "ok" {
 			report.Succeeded++
@@ -112,16 +129,19 @@ func (e *Executor) Execute(ctx context.Context, plan SwapPlan, actor string, dry
 	return report, nil
 }
 
-func (e *Executor) runThreePhase(ctx context.Context, act PlanAction, actor string, dryRun bool) ActionResult {
+func (e *Executor) runThreePhase(ctx context.Context, act PlanAction, opts ExecuteOptions) ActionResult {
+	actor := opts.Actor
 	conn, err := e.registry.Get(act.Asset.Connector)
 	if err != nil {
 		return e.recordFail(act, actor, "resolve", err)
 	}
 	req := connectors.SwapRequest{
-		Asset:     act.Asset,
-		TargetAlg: act.TargetAlg,
-		NewKeyID:  act.NewKeyID,
-		DryRun:    dryRun,
+		Asset:       act.Asset,
+		TargetAlg:   act.TargetAlg,
+		NewKeyID:    act.NewKeyID,
+		DryRun:      opts.DryRun,
+		Immediate:   opts.Immediate,
+		GracePeriod: opts.GracePeriod,
 	}
 
 	staged, err := conn.Stage(ctx, req)

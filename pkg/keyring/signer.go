@@ -30,16 +30,19 @@ var (
 )
 
 type SigningKeyEntry struct {
-	Alg        string `json:"alg"`
-	Secret     string `json:"secret,omitempty"`
-	PrivatePEM string `json:"privatePem,omitempty"`
-	PublicPEM  string `json:"publicPem,omitempty"`
+	Alg         string `json:"alg"`
+	Secret      string `json:"secret,omitempty"`
+	PrivatePEM  string `json:"privatePem,omitempty"`
+	PublicPEM   string `json:"publicPem,omitempty"`
+	RetireAfter string `json:"retireAfter,omitempty"`
 }
 
 type SigningKeyring struct {
-	Active      string                     `json:"active"`
-	AllowedAlgs []string                   `json:"allowedAlgs,omitempty"`
-	Keys        map[string]SigningKeyEntry `json:"keys"`
+	Active       string                     `json:"active"`
+	AllowedAlgs  []string                   `json:"allowedAlgs,omitempty"`
+	RetirePolicy string                     `json:"retirePolicy,omitempty"`
+	GraceSeconds int64                      `json:"graceSeconds,omitempty"`
+	Keys         map[string]SigningKeyEntry `json:"keys"`
 }
 
 type tokenHeader struct {

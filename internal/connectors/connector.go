@@ -3,15 +3,18 @@ package connectors
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/mars-soft/obex/internal/inventory"
 )
 
 type SwapRequest struct {
-	Asset     inventory.Asset
-	TargetAlg string
-	NewKeyID  string
-	DryRun    bool
+	Asset       inventory.Asset
+	TargetAlg   string
+	NewKeyID    string
+	DryRun      bool
+	Immediate   bool
+	GracePeriod time.Duration
 }
 
 type PhaseResult struct {

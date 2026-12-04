@@ -317,14 +317,20 @@ func (s *Server) registerAPI(mux *http.ServeMux, requireDeviceAuth bool) {
 
 	mux.HandleFunc("POST /api/v1/swap", s.guard(requireDeviceAuth, "swap", func(w http.ResponseWriter, r *http.Request, actor string, body []byte) {
 		var req struct {
-			Profile  string   `json:"profile"`
-			ForceAll bool     `json:"forceAll"`
-			DryRun   bool     `json:"dryRun"`
-			Async    bool     `json:"async"`
-			AssetIDs []string `json:"assetIds"`
-			Scopes   []string `json:"scopes"`
+			Profile      string   `json:"profile"`
+			ForceAll     bool     `json:"forceAll"`
+			DryRun       bool     `json:"dryRun"`
+			Async        bool     `json:"async"`
+			Immediate    bool     `json:"immediate"`
+			GraceSeconds int64    `json:"graceSeconds"`
+			AssetIDs     []string `json:"assetIds"`
+			Scopes       []string `json:"scopes"`
 		}
 		_ = json.Unmarshal(body, &req)
+		if req.GraceSeconds < 0 {
+			writeErr(w, http.StatusBadRequest, "graceSeconds must be >= 0")
+			return
+		}
 		if req.Profile == "" {
 			req.Profile = s.currentProfile()
 		}
@@ -354,7 +360,14 @@ func (s *Server) registerAPI(mux *http.ServeMux, requireDeviceAuth bool) {
 		if (req.ForceAll && primary.ForceAll) || (targeted && basePlan.Automated == 0 && req.ForceAll) {
 			plan = engine.BuildPlan(assets, prof, true)
 		}
-		job, err := s.jobs.Start(plan, actor, req.DryRun, req.Async)
+		immediate := req.Immediate || prof.Name == "symmetric-lockdown"
+		job, err := s.jobs.StartWithOptions(plan, SwapOptions{
+			Actor:           actor,
+			DryRun:          req.DryRun,
+			InteractiveAuth: req.Async,
+			Immediate:       immediate,
+			GracePeriod:     time.Duration(req.GraceSeconds) * time.Second,
+		})
 		if err != nil {
 			writeErr(w, http.StatusConflict, err.Error())
 			return
@@ -372,6 +385,8 @@ func (s *Server) registerAPI(mux *http.ServeMux, requireDeviceAuth bool) {
 			writeErr(w, http.StatusRequestTimeout, "request cancelled")
 		}
 	}))
+
+	mux.HandleFunc("POST /api/v1/retire", s.guard(requireDeviceAuth, "retire", s.handleRetire))
 
 	mux.HandleFunc("POST /api/v1/jobs/{id}/cancel", s.guard(requireDeviceAuth, "job_cancel", func(w http.ResponseWriter, r *http.Request, _ string, _ []byte) {
 		if err := s.jobs.Cancel(r.PathValue("id")); err != nil {

@@ -26,14 +26,17 @@ var (
 )
 
 type AEADKeyEntry struct {
-	Alg string `json:"alg"`
-	Key string `json:"key"`
+	Alg         string `json:"alg"`
+	Key         string `json:"key"`
+	RetireAfter string `json:"retireAfter,omitempty"`
 }
 
 type AEADKeyring struct {
-	Active      string                  `json:"active"`
-	AllowedAlgs []string                `json:"allowedAlgs,omitempty"`
-	Keys        map[string]AEADKeyEntry `json:"keys"`
+	Active       string                  `json:"active"`
+	AllowedAlgs  []string                `json:"allowedAlgs,omitempty"`
+	RetirePolicy string                  `json:"retirePolicy,omitempty"`
+	GraceSeconds int64                   `json:"graceSeconds,omitempty"`
+	Keys         map[string]AEADKeyEntry `json:"keys"`
 }
 
 func GenerateAEADKey(alg string) (AEADKeyEntry, error) {

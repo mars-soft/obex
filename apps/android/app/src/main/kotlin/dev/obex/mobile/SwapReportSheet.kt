@@ -203,10 +203,16 @@ object SwapReportSheet {
                     setPadding(0, d(3), 0, 0)
                 })
             }
-            val stepsSummary = if (dryRun) {
-                "Preflight check passed · no files changed"
-            } else {
-                "Staged → Canary verified → Promoted → Old key retired"
+            val detailLower = rawDetail.lowercase()
+            val stepsSummary = when {
+                dryRun -> "Preflight check passed · no files changed"
+                "re-encryption" in detailLower || "until confirmed" in detailLower ->
+                    "Staged → Canary verified → Promoted → Old key kept until DB re-encrypt"
+                "ttl grace" in detailLower || "verify-only" in detailLower || "decrypt-only" in detailLower ->
+                    "Staged → Canary verified → Promoted → Old key kept for TTL grace"
+                "immediately" in detailLower ->
+                    "Staged → Canary verified → Promoted → Old key revoked immediately"
+                else -> "Staged → Canary verified → Promoted → Old key retired"
             }
             row.addView(TextView(activity).apply {
                 text = stepsSummary

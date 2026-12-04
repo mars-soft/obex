@@ -2,6 +2,18 @@
 
 All notable changes to Obex are documented in this file.
 
+## [v0.2.6] - 2026-12-03
+
+### Added
+- **TTL-safe & DB-reencrypt-safe rotations:** Keyrings now declare `retirePolicy` (`"ttl"`, `"reencrypt"`, or `"immediate"`) and `graceSeconds`, and retiring key entries carry `retireAfter` RFC3339 timestamps (`pkg/keyring`). Planned rotations (`pq-hybrid-2026`, `rsa-evict-2026`, `pqc-evict-2026`) keep previous signing keys verify-only for 1× token TTL (default 24h) and previous AEAD keys decrypt-only until database re-encryption completes — zero broken sessions or unreadable rows.
+- **Immediate breach revocation preserved:** `symmetric-lockdown`, CLI `-immediate` / `-grace 0s`, API `POST /api/v1/swap` `"immediate": true`, and phone-native Emergency kill-switch playbooks bypass grace windows and revoke compromised old keys immediately.
+- **Safe deferred key pruning (`obex retire` & `POST /api/v1/retire`):** Prunes only expired `ttl` keys (`now >= retireAfter`), protects `reencrypt` AEAD keys unless `-confirm-reencrypted` or `-force` is passed, and writes Ed25519-signed audit entries.
+- **Automatic policy discovery & starter helper flags:** `obex scan` and MCP inventory automatically read and expose `retirePolicy`, `graceSeconds`, `retiringCount`, and `retireAfter` on discovered keyrings (plus `ML-DSA-65` keyring detection). `obex helper init` accepts `--retire-policy` and `--ttl`.
+
+### Changed
+- Updated [skills/obex-migrate/SKILL.md](skills/obex-migrate/SKILL.md) and `obex prompt` to instruct agents to inspect real token TTLs / encrypted DB columns and declare `retirePolicy` and `graceSeconds` during one-time migration.
+- Mobile apps bumped to `0.2.6` (build `9`); Android and iOS `SwapReportSheet` receipts now distinguish TTL grace, DB re-encrypt grace, and immediate breach revocation.
+
 ## [v0.2.5] - 2026-12-03
 
 ### Added

@@ -18,8 +18,7 @@ func (m *JobManager) runBrokerBatch(
 	job *activeSwapJob,
 	connectorName string,
 	acts []engine.PlanAction,
-	actor string,
-	dryRun bool,
+	opts SwapOptions,
 	deferOnAuth bool,
 	resultsMu *sync.Mutex,
 	results *[]engine.ActionResult,
@@ -59,7 +58,7 @@ func (m *JobManager) runBrokerBatch(
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			res, kind, rawErr := m.executeOneWithBackoff(ctx, job, a, actor, dryRun)
+			res, kind, rawErr := m.executeOneWithBackoff(ctx, job, a, opts)
 			if kind == connectors.ErrAuthRequired && deferOnAuth {
 				batchMu.Lock()
 				authPaused = true
@@ -76,7 +75,7 @@ func (m *JobManager) runBrokerBatch(
 			resultsMu.Lock()
 			*results = append(*results, res)
 			if res.Status == "ok" {
-				if !dryRun {
+				if !opts.DryRun {
 					now := time.Now().UTC()
 					u := a.Asset
 					u.CurrentAlg = a.TargetAlg
@@ -103,12 +102,20 @@ func (m *JobManager) runBrokerBatch(
 	wg.Wait()
 }
 
-func (m *JobManager) executeOneWithBackoff(ctx context.Context, job *activeSwapJob, act engine.PlanAction, actor string, dryRun bool) (engine.ActionResult, connectors.ErrorKind, error) {
+func (m *JobManager) executeOneWithBackoff(ctx context.Context, job *activeSwapJob, act engine.PlanAction, opts SwapOptions) (engine.ActionResult, connectors.ErrorKind, error) {
+	actor := opts.Actor
 	conn, err := m.registry.Get(act.Asset.Connector)
 	if err != nil {
 		return failResult(act, "resolve", err), connectors.ErrPermanent, err
 	}
-	req := connectors.SwapRequest{Asset: act.Asset, TargetAlg: act.TargetAlg, NewKeyID: act.NewKeyID, DryRun: dryRun}
+	req := connectors.SwapRequest{
+		Asset:       act.Asset,
+		TargetAlg:   act.TargetAlg,
+		NewKeyID:    act.NewKeyID,
+		DryRun:      opts.DryRun,
+		Immediate:   opts.Immediate,
+		GracePeriod: opts.GracePeriod,
+	}
 
 	for attempt := 0; attempt <= m.maxRetries; attempt++ {
 		if ctx.Err() != nil {

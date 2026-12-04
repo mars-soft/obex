@@ -14,22 +14,26 @@ import (
 )
 
 type Options struct {
-	Lang        string
-	Dir         string
-	Name        string
-	EnvVar      string
-	Alg         string
-	PackageName string
-	WithKeyring bool
-	Force       bool
+	Lang         string
+	Dir          string
+	Name         string
+	EnvVar       string
+	Alg          string
+	PackageName  string
+	RetirePolicy string
+	TTL          time.Duration
+	WithKeyring  bool
+	Force        bool
 }
 
 type Result struct {
-	HelperPath  string `json:"helperPath"`
-	KeyringPath string `json:"keyringPath,omitempty"`
-	Lang        string `json:"lang"`
-	EnvVar      string `json:"envVar"`
-	Alg         string `json:"alg,omitempty"`
+	HelperPath   string `json:"helperPath"`
+	KeyringPath  string `json:"keyringPath,omitempty"`
+	Lang         string `json:"lang"`
+	EnvVar       string `json:"envVar"`
+	Alg          string `json:"alg,omitempty"`
+	RetirePolicy string `json:"retirePolicy,omitempty"`
+	GraceSeconds int64  `json:"graceSeconds,omitempty"`
 }
 
 func Generate(opts Options) (Result, error) {
@@ -85,6 +89,8 @@ func Generate(opts Options) (Result, error) {
 	var krPath string
 	var krRaw []byte
 	var resolvedAlg string
+	var resolvedPolicy string
+	var resolvedGrace int64
 	if opts.WithKeyring {
 		krPath = filepath.Join(dir, name+".obex-keyring.json")
 		if !opts.Force {
@@ -93,7 +99,7 @@ func Generate(opts Options) (Result, error) {
 			}
 		}
 		var err error
-		krRaw, resolvedAlg, err = buildStarterKeyring(alg)
+		krRaw, resolvedAlg, resolvedPolicy, resolvedGrace, err = buildStarterKeyring(alg, opts.RetirePolicy, opts.TTL)
 		if err != nil {
 			return Result{}, err
 		}
@@ -117,11 +123,30 @@ func Generate(opts Options) (Result, error) {
 		}
 		res.KeyringPath = krPath
 		res.Alg = resolvedAlg
+		res.RetirePolicy = resolvedPolicy
+		res.GraceSeconds = resolvedGrace
 	}
 	return res, nil
 }
 
-func buildStarterKeyring(alg string) ([]byte, string, error) {
+func normalizeRetirePolicy(raw string) (string, error) {
+	p := strings.ToLower(strings.TrimSpace(raw))
+	switch p {
+	case "", keyring.RetirePolicyTTL, keyring.RetirePolicyReencrypt, keyring.RetirePolicyImmediate:
+		return p, nil
+	default:
+		return "", fmt.Errorf("obex: unsupported --retire-policy %q (use ttl, reencrypt, or immediate)", raw)
+	}
+}
+
+func buildStarterKeyring(alg, rawPolicy string, ttl time.Duration) ([]byte, string, string, int64, error) {
+	if ttl < 0 {
+		return nil, "", "", 0, fmt.Errorf("obex: --ttl must be >= 0")
+	}
+	normPol, err := normalizeRetirePolicy(rawPolicy)
+	if err != nil {
+		return nil, "", "", 0, err
+	}
 	var nonce [3]byte
 	_, _ = rand.Read(nonce[:])
 	kid := fmt.Sprintf("k-%s-%s", time.Now().UTC().Format("20060102"), hex.EncodeToString(nonce[:]))
@@ -129,15 +154,19 @@ func buildStarterKeyring(alg string) ([]byte, string, error) {
 	if norm == "aes-256-gcm" || norm == "aead" {
 		entry, err := keyring.GenerateAEADKey(keyring.AlgAES256GCM)
 		if err != nil {
-			return nil, "", err
+			return nil, "", "", 0, err
 		}
+		pol, grace := keyring.EffectivePolicy(normPol, int64(ttl.Seconds()), true)
+		graceSecs := int64(grace.Seconds())
 		kr := keyring.AEADKeyring{
-			Active:      kid,
-			AllowedAlgs: []string{keyring.AlgAES256GCM},
-			Keys:        map[string]keyring.AEADKeyEntry{kid: entry},
+			Active:       kid,
+			AllowedAlgs:  []string{keyring.AlgAES256GCM},
+			RetirePolicy: pol,
+			GraceSeconds: graceSecs,
+			Keys:         map[string]keyring.AEADKeyEntry{kid: entry},
 		}
 		raw, err := json.MarshalIndent(kr, "", "  ")
-		return append(raw, '\n'), keyring.AlgAES256GCM, err
+		return append(raw, '\n'), keyring.AlgAES256GCM, pol, graceSecs, err
 	}
 	canonAlg := keyring.AlgEdDSA
 	switch norm {
@@ -148,19 +177,23 @@ func buildStarterKeyring(alg string) ([]byte, string, error) {
 	case "hs256", "hmac":
 		canonAlg = keyring.AlgHS256
 	default:
-		return nil, "", fmt.Errorf("obex: unsupported --alg %q (use EdDSA, ES256, HS256, or aes-256-gcm)", alg)
+		return nil, "", "", 0, fmt.Errorf("obex: unsupported --alg %q (use EdDSA, ES256, HS256, or aes-256-gcm)", alg)
 	}
 	entry, err := keyring.GenerateSigningKey(canonAlg)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", 0, err
 	}
+	pol, grace := keyring.EffectivePolicy(normPol, int64(ttl.Seconds()), false)
+	graceSecs := int64(grace.Seconds())
 	kr := keyring.SigningKeyring{
-		Active:      kid,
-		AllowedAlgs: []string{keyring.AlgEdDSA, keyring.AlgES256, keyring.AlgHS256},
-		Keys:        map[string]keyring.SigningKeyEntry{kid: entry},
+		Active:       kid,
+		AllowedAlgs:  []string{keyring.AlgEdDSA, keyring.AlgES256, keyring.AlgHS256},
+		RetirePolicy: pol,
+		GraceSeconds: graceSecs,
+		Keys:         map[string]keyring.SigningKeyEntry{kid: entry},
 	}
 	raw, err := json.MarshalIndent(kr, "", "  ")
-	return append(raw, '\n'), canonAlg, err
+	return append(raw, '\n'), canonAlg, pol, graceSecs, err
 }
 
 func normalizeLang(raw string) string {

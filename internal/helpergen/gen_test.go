@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mars-soft/obex/pkg/keyring"
 )
@@ -236,5 +237,68 @@ print("PY_HELPER_OK")
 	}
 	if !strings.Contains(string(out), "PY_HELPER_OK") {
 		t.Fatalf("unexpected python output: %s", string(out))
+	}
+}
+
+func TestGenerateStarterKeyringRetirePolicies(t *testing.T) {
+	dir := t.TempDir()
+	resTTL, err := Generate(Options{
+		Lang:         "ts",
+		Dir:          dir,
+		Name:         "jwt-ttl",
+		Alg:          "EdDSA",
+		RetirePolicy: "ttl",
+		TTL:          time.Hour,
+		WithKeyring:  true,
+		Force:        true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resTTL.RetirePolicy != keyring.RetirePolicyTTL || resTTL.GraceSeconds != 3600 {
+		t.Fatalf("unexpected ttl result: %+v", resTTL)
+	}
+	rawTTL, _ := os.ReadFile(resTTL.KeyringPath)
+	krTTL, err := keyring.ParseSigningKeyring(rawTTL)
+	if err != nil || krTTL.RetirePolicy != keyring.RetirePolicyTTL || krTTL.GraceSeconds != 3600 {
+		t.Fatalf("unexpected parsed ttl keyring: %+v err=%v", krTTL, err)
+	}
+
+	resAEAD, err := Generate(Options{
+		Lang:        "ts",
+		Dir:         dir,
+		Name:        "db-enc",
+		Alg:         "aes-256-gcm",
+		WithKeyring: true,
+		Force:       true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resAEAD.RetirePolicy != keyring.RetirePolicyReencrypt || resAEAD.GraceSeconds != 0 {
+		t.Fatalf("unexpected AEAD default policy: %+v", resAEAD)
+	}
+
+	resImm, err := Generate(Options{
+		Lang:         "ts",
+		Dir:          dir,
+		Name:         "webhook",
+		Alg:          "HS256",
+		RetirePolicy: "immediate",
+		WithKeyring:  true,
+		Force:        true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resImm.RetirePolicy != keyring.RetirePolicyImmediate || resImm.GraceSeconds != 0 {
+		t.Fatalf("unexpected immediate policy: %+v", resImm)
+	}
+
+	if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "bad", RetirePolicy: "bogus", WithKeyring: true, Force: true}); err == nil {
+		t.Fatal("expected invalid retire policy to fail")
+	}
+	if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "neg", TTL: -time.Second, WithKeyring: true, Force: true}); err == nil {
+		t.Fatal("expected negative ttl to fail")
 	}
 }

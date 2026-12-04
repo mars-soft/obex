@@ -181,7 +181,7 @@ struct SwapReportSheet: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(ObexTheme.inkMute)
                 }
-                Text(report.dryRun ? "Preflight check passed · no files changed" : "Staged → Canary verified → Promoted → Old key retired")
+                Text(stepsSummaryText(for: row))
                     .font(.system(size: 11))
                     .foregroundStyle(ObexTheme.live)
                 if !row.detail.isEmpty && !report.dryRun {
@@ -192,6 +192,23 @@ struct SwapReportSheet: View {
             }
         }
         .padding(.vertical, 12)
+    }
+
+    private func stepsSummaryText(for row: SwapResultRowModel) -> String {
+        if report.dryRun {
+            return "Preflight check passed · no files changed"
+        }
+        let d = row.detail.lowercased()
+        if d.contains("re-encryption") || d.contains("until confirmed") {
+            return "Staged → Canary verified → Promoted → Old key kept until DB re-encrypt"
+        }
+        if d.contains("ttl grace") || d.contains("verify-only") || d.contains("decrypt-only") {
+            return "Staged → Canary verified → Promoted → Old key kept for TTL grace"
+        }
+        if d.contains("immediately") {
+            return "Staged → Canary verified → Promoted → Old key revoked immediately"
+        }
+        return "Staged → Canary verified → Promoted → Old key retired"
     }
 
     @ViewBuilder

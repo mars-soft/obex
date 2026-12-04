@@ -112,7 +112,24 @@ func (j *activeSwapJob) snapshotCopy() *JobSnapshot {
 	return &cp
 }
 
+type SwapOptions struct {
+	Actor           string
+	DryRun          bool
+	InteractiveAuth bool
+	Immediate       bool
+	GracePeriod     time.Duration
+}
+
 func (m *JobManager) Start(plan engine.SwapPlan, actor string, dryRun bool, interactiveAuth bool) (*activeSwapJob, error) {
+	return m.StartWithOptions(plan, SwapOptions{
+		Actor:           actor,
+		DryRun:          dryRun,
+		InteractiveAuth: interactiveAuth,
+		Immediate:       plan.ProfileName == "symmetric-lockdown",
+	})
+}
+
+func (m *JobManager) StartWithOptions(plan engine.SwapPlan, opts SwapOptions) (*activeSwapJob, error) {
 	m.mu.Lock()
 	if m.active != nil {
 		id := m.active.snap.ID
@@ -130,7 +147,7 @@ func (m *JobManager) Start(plan engine.SwapPlan, actor string, dryRun bool, inte
 		snap: JobSnapshot{
 			ID:             randomJobID(),
 			ProfileName:    plan.ProfileName,
-			DryRun:         dryRun,
+			DryRun:         opts.DryRun,
 			Status:         "running",
 			Total:          autoCount,
 			CurrentMessage: "Starting rotation…",
@@ -143,7 +160,7 @@ func (m *JobManager) Start(plan engine.SwapPlan, actor string, dryRun bool, inte
 	m.mu.Unlock()
 
 	m.publishUpdate(job)
-	go m.runJob(ctx, job, plan, actor, dryRun, interactiveAuth)
+	go m.runJob(ctx, job, plan, opts)
 	return job, nil
 }
 
@@ -199,7 +216,7 @@ func (m *JobManager) SubmitAuth(jobID string, sub AuthSubmission) error {
 	}
 }
 
-func (m *JobManager) runJob(ctx context.Context, job *activeSwapJob, plan engine.SwapPlan, actor string, dryRun bool, interactiveAuth bool) {
+func (m *JobManager) runJob(ctx context.Context, job *activeSwapJob, plan engine.SwapPlan, opts SwapOptions) {
 	defer func() {
 		m.mu.Lock()
 		if m.active == job {
@@ -209,6 +226,9 @@ func (m *JobManager) runJob(ctx context.Context, job *activeSwapJob, plan engine
 		close(job.doneCh)
 	}()
 
+	actor := opts.Actor
+	dryRun := opts.DryRun
+	interactiveAuth := opts.InteractiveAuth
 	started := time.Now().UTC()
 	var resultsMu sync.Mutex
 	var results []engine.ActionResult
@@ -237,13 +257,13 @@ func (m *JobManager) runJob(ctx context.Context, job *activeSwapJob, plan engine
 		wg.Add(1)
 		go func(connectorName string, brokerActs []engine.PlanAction) {
 			defer wg.Done()
-			m.runBrokerBatch(ctx, job, connectorName, brokerActs, actor, dryRun, interactiveAuth, &resultsMu, &results, &updatedAssets, &failedIDs, blockedByBroker, blockedErr)
+			m.runBrokerBatch(ctx, job, connectorName, brokerActs, opts, interactiveAuth, &resultsMu, &results, &updatedAssets, &failedIDs, blockedByBroker, blockedErr)
 		}(brokerName, acts)
 	}
 	wg.Wait()
 
 	if interactiveAuth && len(blockedByBroker) > 0 && ctx.Err() == nil {
-		m.processAuthQueue(ctx, job, actor, dryRun, &resultsMu, &results, &updatedAssets, &failedIDs, blockedByBroker, blockedErr)
+		m.processAuthQueue(ctx, job, opts, &resultsMu, &results, &updatedAssets, &failedIDs, blockedByBroker, blockedErr)
 	}
 
 	if !dryRun && len(updatedAssets) > 0 {
@@ -305,8 +325,7 @@ func (m *JobManager) runJob(ctx context.Context, job *activeSwapJob, plan engine
 func (m *JobManager) processAuthQueue(
 	ctx context.Context,
 	job *activeSwapJob,
-	actor string,
-	dryRun bool,
+	opts SwapOptions,
 	resultsMu *sync.Mutex,
 	results *[]engine.ActionResult,
 	updatedAssets *[]inventory.Asset,
@@ -400,7 +419,7 @@ func (m *JobManager) processAuthQueue(
 			job.snap.CurrentMessage = fmt.Sprintf("Retrying %s (%d keys)…", spec.DisplayName, len(pausedActs))
 			job.mu.Unlock()
 			m.publishUpdate(job)
-			m.runBrokerBatch(ctx, job, brokerName, pausedActs, actor, dryRun, false, resultsMu, results, updatedAssets, failedIDs, nil, nil)
+			m.runBrokerBatch(ctx, job, brokerName, pausedActs, opts, false, resultsMu, results, updatedAssets, failedIDs, nil, nil)
 			job.mu.Lock()
 			grew := job.snap.Succeeded > beforeSucc
 			job.mu.Unlock()

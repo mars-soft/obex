@@ -50,6 +50,8 @@ func main() {
 		err = cmdPlan(stateDir, os.Args[2:])
 	case "swap":
 		err = cmdSwap(stateDir, os.Args[2:])
+	case "retire":
+		err = cmdRetire(stateDir, os.Args[2:])
 	case "check":
 		err = cmdCheck(stateDir, os.Args[2:])
 	case "audit":
@@ -79,7 +81,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: obex <discover|scan|plan|swap|check|audit|profiles|serve|pair|prompt|playbook|helper|mcp|version> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: obex <discover|scan|plan|swap|retire|check|audit|profiles|serve|pair|prompt|playbook|helper|mcp|version> [flags]")
 }
 
 func resolvedVersion() string {
@@ -203,9 +205,24 @@ func cmdSwap(stateDir string, args []string) error {
 	profName := fs.String("profile", "pq-hybrid-2026", "target crypto profile")
 	force := fs.Bool("force-all", false, "rotate compliant assets too")
 	dryRun := fs.Bool("dry-run", true, "simulate 3-phase swap without mutating")
+	graceFlag := fs.String("grace", "", "override 1x TTL grace duration (e.g. 1h, 24h, 0s for immediate)")
+	immediateFlag := fs.Bool("immediate", false, "immediately revoke old keys without waiting for TTL or re-encryption (breach mode)")
 	assetFlag := fs.String("asset", "", "comma-separated asset IDs to target")
 	scopeFlag := fs.String("scope", "", "comma-separated scopes or prefixes (e.g. repo:app, host:, broker:github)")
 	_ = fs.Parse(args)
+
+	var grace time.Duration
+	immediate := *immediateFlag
+	if strings.TrimSpace(*graceFlag) != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(*graceFlag))
+		if err != nil || d < 0 {
+			return fmt.Errorf("invalid -grace duration %q", *graceFlag)
+		}
+		grace = d
+		if d == 0 {
+			immediate = true
+		}
+	}
 
 	store, err := inventory.Open(stateDir)
 	if err != nil {
@@ -215,6 +232,9 @@ func cmdSwap(stateDir string, args []string) error {
 	if err != nil {
 		return err
 	}
+	if prof.Name == "symmetric-lockdown" {
+		immediate = true
+	}
 	snap, err := store.LoadSnapshot()
 	if err != nil {
 		return err
@@ -222,7 +242,12 @@ func cmdSwap(stateDir string, args []string) error {
 	assets := filterCLIAssets(snap.Assets, *assetFlag, *scopeFlag)
 	plan := engine.BuildPlan(assets, prof, *force)
 	exec := engine.NewExecutor(store, connectors.NewDefaultRegistry())
-	rep, err := exec.Execute(context.Background(), plan, "cli", *dryRun)
+	rep, err := exec.ExecuteWithOptions(context.Background(), plan, engine.ExecuteOptions{
+		Actor:       "cli",
+		DryRun:      *dryRun,
+		Immediate:   immediate,
+		GracePeriod: grace,
+	})
 	if err != nil {
 		return err
 	}

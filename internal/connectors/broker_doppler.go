@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/mars-soft/obex/pkg/keyring"
 )
@@ -144,14 +145,32 @@ func (c *DopplerConnector) Retire(ctx context.Context, req SwapRequest, staged P
 			return PhaseResult{}, err
 		}
 		oldActive := staged.Material["oldActive"]
-		if oldActive != "" && oldActive != kr.Active {
-			_ = kr.Retire(oldActive)
+		detail := "retired previous AEAD key from Doppler keyring"
+		if req.Immediate {
+			retired, _ := kr.RetireDue(time.Now().UTC(), true, true)
+			detail = fmt.Sprintf("revoked %d previous Doppler AEAD key(s) immediately: %s", len(retired), strings.Join(retired, ", "))
+		} else if oldActive != "" && oldActive != kr.Active {
+			pol, grace := keyring.EffectivePolicy(kr.RetirePolicy, kr.GraceSeconds, true)
+			if pol == keyring.RetirePolicyImmediate {
+				_ = kr.Retire(oldActive)
+				detail = "retired previous AEAD key " + oldActive + " from Doppler keyring immediately"
+			} else if pol == keyring.RetirePolicyReencrypt {
+				_ = kr.MarkRetiring(oldActive, time.Time{})
+				detail = "kept Doppler AEAD key " + oldActive + " for decrypt-only until DB re-encryption sweep"
+			} else {
+				if req.GracePeriod > 0 {
+					grace = req.GracePeriod
+				}
+				until := time.Now().UTC().Add(grace)
+				_ = kr.MarkRetiring(oldActive, until)
+				detail = fmt.Sprintf("kept Doppler AEAD key %s for decrypt-only until %s", oldActive, until.Format(time.RFC3339))
+			}
 		}
 		payload, err := json.Marshal(kr)
 		if err != nil {
 			return PhaseResult{}, err
 		}
-		return PhaseResult{Detail: "retired previous AEAD key from Doppler keyring"}, dopplerSet(ctx, project, cfg, secret, string(payload))
+		return PhaseResult{Detail: detail}, dopplerSet(ctx, project, cfg, secret, string(payload))
 	}
 	_ = exec.CommandContext(ctx, "doppler", "secrets", "delete", staged.Material["nextSecret"], "--project", project, "--config", cfg, "--yes").Run()
 	return PhaseResult{Detail: "cleaned Doppler staging slot"}, nil
