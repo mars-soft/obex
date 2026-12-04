@@ -121,6 +121,12 @@ else
     echo "[docs-sync] FAIL: CHANGELOG.md section for v${ANDROID_VER} is empty" >&2
     fail=1
   fi
+  for internal_note in "ship-queue" ".tree-guard.conf" "ship-steps.sh" "deploy-release.sh"; do
+    if printf '%s\n' "$NOTES_BODY" | grep -Fq "$internal_note"; then
+      echo "[docs-sync] FAIL: internal shipping tooling must not appear in CHANGELOG.md v${ANDROID_VER} release notes: $internal_note" >&2
+      fail=1
+    fi
+  done
 fi
 
 if ! grep -Fq "https://github.com/mars-soft/obex/releases/latest" "$README"; then
@@ -142,10 +148,12 @@ for asset in \
   fi
 done
 
-if ! grep -Fq "./scripts/build-release.sh v${ANDROID_VER}" "$README"; then
-  echo "[docs-sync] FAIL: README.md build example does not match v${ANDROID_VER}" >&2
-  fail=1
-fi
+for internal_doc in "scripts/build-release.sh" "Building Release Archives" "ship-queue" ".tree-guard.conf" "ship-steps.sh" "deploy-release.sh"; do
+  if [ -f "$README" ] && grep -Fq "$internal_doc" "$README"; then
+    echo "[docs-sync] FAIL: internal shipping/release tooling must not be documented in README.md: $internal_doc" >&2
+    fail=1
+  fi
+done
 STALE_VERS="$(grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9._-]+)?' "$README" | sort -u | grep -Fvx "v${ANDROID_VER}" || true)"
 if [ -n "$STALE_VERS" ]; then
   echo "[docs-sync] FAIL: stale version string(s) in README.md (expected only v${ANDROID_VER}): $STALE_VERS" >&2

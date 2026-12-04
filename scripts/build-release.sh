@@ -84,7 +84,8 @@ if [ -n "${OBEX_KEYSTORE_PATH:-}" ]; then
   )
   APK_OUT="$OUT_DIR/obex_${VERSION}_android.apk"
   cp "$ANDROID_BUILD_DIR/outputs/apk/release/app-release.apk" "$APK_OUT"
-  "$APKSIGNER" verify --print-certs "$APK_OUT" | grep -E "Signer #1 certificate (DN|SHA-256)"
+  CERT_INFO="$("$APKSIGNER" verify --print-certs "$APK_OUT")"
+  printf '%s\n' "$CERT_INFO" | grep -E "certificate (DN|SHA-256)" || printf '%s\n' "$CERT_INFO"
   ANDROID_STATUS="built & verified ($APK_OUT)"
 fi
 

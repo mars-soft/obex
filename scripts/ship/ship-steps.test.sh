@@ -211,6 +211,21 @@ printf '\nLegacy %s note\n' "$DEPRECATED_AUTH_LABEL" >> "$FIXTURE_STALE/SECURITY
 assert_fails_matching "check-docs-sync rejects deprecated hybrid auth copy in SECURITY.md" "$DEPRECATED_AUTH_LABEL" \
   env OBEX_CHECK_CHANGED_FILES=scripts/check-docs-sync.sh bash "$FIXTURE_STALE/scripts/check-docs-sync.sh"
 
+FIXTURE_README_INTERNAL="$TMP_ROOT/repo-readme-internal"
+REMOTE_README_INTERNAL="$TMP_ROOT/origin-readme-internal.git"
+make_fixture_repo "$FIXTURE_README_INTERNAL" "$REMOTE_README_INTERNAL" annotated
+printf '\n## Building Release Archives\n./scripts/build-release.sh v0.2.7\n' >> "$FIXTURE_README_INTERNAL/README.md"
+assert_fails_matching "check-docs-sync rejects internal release scripts in README.md" 'must not be documented in README.md' \
+  env OBEX_CHECK_CHANGED_FILES=scripts/check-docs-sync.sh bash "$FIXTURE_README_INTERNAL/scripts/check-docs-sync.sh"
+
+FIXTURE_CL_INTERNAL="$TMP_ROOT/repo-cl-internal"
+REMOTE_CL_INTERNAL="$TMP_ROOT/origin-cl-internal.git"
+make_fixture_repo "$FIXTURE_CL_INTERNAL" "$REMOTE_CL_INTERNAL" annotated
+CUR_VER_CL="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p' "$FIXTURE_CL_INTERNAL/apps/android/app/build.gradle.kts" | head -n 1)"
+printf '# Changelog\n\n## [v%s] - 2026-12-04\n- Wired ship-queue deploy step\n' "$CUR_VER_CL" > "$FIXTURE_CL_INTERNAL/CHANGELOG.md"
+assert_fails_matching "check-docs-sync rejects internal shipping tooling in CHANGELOG.md release notes" 'must not appear in CHANGELOG.md' \
+  env OBEX_CHECK_CHANGED_FILES=scripts/check-docs-sync.sh bash "$FIXTURE_CL_INTERNAL/scripts/check-docs-sync.sh"
+
 REASON_FILE="$TMP_ROOT/merge-reason.txt"
 TIP_SHA="$(git -C "$FIXTURE" rev-parse HEAD)"
 
