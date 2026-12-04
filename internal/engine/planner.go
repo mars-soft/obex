@@ -4,10 +4,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/mars-soft/obex/internal/connectors"
 	"github.com/mars-soft/obex/internal/inventory"
 	"github.com/mars-soft/obex/internal/profile"
+	"github.com/mars-soft/obex/pkg/keyring"
 )
 
 type PlanAction struct {
@@ -30,7 +33,90 @@ type SwapPlan struct {
 	Actions       []PlanAction `json:"actions"`
 }
 
+type PlanOptions struct {
+	ForceRotateAll bool
+	Immediate      bool
+	TargetAlg      string
+	SlotOverrides  map[string]string
+}
+
+func TargetAlgorithmsForAsset(a inventory.Asset) []string {
+	switch a.Connector {
+	case "keyring-file":
+		if a.Slot == "aead" {
+			return []string{keyring.AlgAES256GCM, keyring.AlgChaCha20Poly1305, keyring.AlgXChaCha20Poly1305}
+		}
+		return []string{
+			keyring.AlgEdDSA, keyring.AlgES256, keyring.AlgES384,
+			keyring.AlgHS256, keyring.AlgHS384, keyring.AlgHS512,
+			keyring.AlgMLDSA65, keyring.AlgMLDSA87,
+		}
+	case "doppler":
+		if a.Slot == "aead" {
+			return []string{keyring.AlgAES256GCM, keyring.AlgChaCha20Poly1305, keyring.AlgXChaCha20Poly1305}
+		}
+		if a.Slot == "mac" {
+			return []string{keyring.AlgHS256}
+		}
+	case "host-ssh":
+		return []string{"ssh-ed25519", "ecdsa-sha2-nistp256"}
+	case "cloudflare":
+		if a.Slot == "kex.tls" {
+			return []string{"x25519mlkem768"}
+		}
+	}
+	return nil
+}
+
+func ResolveTargetAlg(a inventory.Asset, raw string) (string, error) {
+	supported := TargetAlgorithmsForAsset(a)
+	if len(supported) == 0 {
+		return "", fmt.Errorf("obex: asset %s (%s) does not support custom target algorithm selection", a.Name, a.Connector)
+	}
+	want := canonicalAlgAlias(raw)
+	for _, s := range supported {
+		if strings.EqualFold(s, want) {
+			return s, nil
+		}
+	}
+	return "", fmt.Errorf("obex: unsupported target algorithm %q for %s (supported: %s)", raw, a.Name, strings.Join(supported, ", "))
+}
+
+func canonicalAlgAlias(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "ed25519", "eddsa":
+		return keyring.AlgEdDSA
+	case "ecdsa", "ecdsa-p256", "es256":
+		return keyring.AlgES256
+	case "ecdsa-p384", "es384":
+		return keyring.AlgES384
+	case "hmac", "hmac-256", "hs256":
+		return keyring.AlgHS256
+	case "hmac-384", "hs384":
+		return keyring.AlgHS384
+	case "hmac-512", "hs512":
+		return keyring.AlgHS512
+	case "mldsa65", "ml-dsa-65":
+		return keyring.AlgMLDSA65
+	case "mldsa87", "ml-dsa-87":
+		return keyring.AlgMLDSA87
+	case "aes-gcm", "aes256gcm", "aes-256-gcm":
+		return keyring.AlgAES256GCM
+	case "chacha20", "chacha20-poly1305":
+		return keyring.AlgChaCha20Poly1305
+	case "xchacha20", "xchacha20-poly1305":
+		return keyring.AlgXChaCha20Poly1305
+	default:
+		return strings.TrimSpace(raw)
+	}
+}
+
 func BuildPlan(assets []inventory.Asset, prof profile.CryptoProfile, forceRotateAll bool) SwapPlan {
+	plan, _ := BuildPlanWithOptions(assets, prof, PlanOptions{ForceRotateAll: forceRotateAll})
+	return plan
+}
+
+func BuildPlanWithOptions(assets []inventory.Asset, prof profile.CryptoProfile, opts PlanOptions) (SwapPlan, error) {
 	now := time.Now().UTC()
 	plan := SwapPlan{
 		ProfileName: prof.Name,
@@ -48,8 +134,47 @@ func BuildPlan(assets []inventory.Asset, prof profile.CryptoProfile, forceRotate
 			plan.VendorLocked++
 			continue
 		}
+		automated := a.Readiness == inventory.ReadinessHotSwap ||
+			a.Readiness == inventory.ReadinessConfigSwap ||
+			a.Readiness == inventory.ReadinessAPIRotate
+
+		overrideRaw := strings.TrimSpace(opts.TargetAlg)
+		if overrideRaw == "" && len(opts.SlotOverrides) > 0 {
+			overrideRaw = strings.TrimSpace(opts.SlotOverrides[a.Slot])
+		}
+
+		if overrideRaw != "" && automated {
+			resolved, err := ResolveTargetAlg(a, overrideRaw)
+			if err != nil {
+				return SwapPlan{}, err
+			}
+			sameAlg := strings.EqualFold(a.CurrentAlg, resolved)
+			breachPurge := (opts.Immediate || prof.Name == "symmetric-lockdown") && hasPendingOldKeys(a)
+			if sameAlg && !opts.ForceRotateAll && !breachPurge {
+				plan.Compliant++
+				continue
+			}
+			reason := fmt.Sprintf("custom target protocol %q requested", resolved)
+			if sameAlg && breachPurge {
+				reason = fmt.Sprintf("breach lockdown: revoking previous keys still in grace (%s)", resolved)
+			} else if sameAlg {
+				reason = fmt.Sprintf("forced key rotation requested (%s)", resolved)
+			}
+			kid := fmt.Sprintf("k-%s-%s-%02d", stamp, tag, i+1)
+			plan.Automated++
+			plan.Actions = append(plan.Actions, PlanAction{
+				Asset:     a,
+				Reason:    reason,
+				TargetAlg: resolved,
+				NewKeyID:  kid,
+				Automated: true,
+			})
+			continue
+		}
+
 		compliant := prof.IsCompliant(a.Slot, a.CurrentAlg)
-		if compliant && !forceRotateAll {
+		breachPurge := (opts.Immediate || prof.Name == "symmetric-lockdown") && automated && hasPendingOldKeys(a)
+		if compliant && !opts.ForceRotateAll && !breachPurge {
 			plan.Compliant++
 			continue
 		}
@@ -58,13 +183,12 @@ func BuildPlan(assets []inventory.Asset, prof profile.CryptoProfile, forceRotate
 			target = a.CurrentAlg
 		}
 		reason := fmt.Sprintf("algorithm %q violates profile %q (slot %s)", a.CurrentAlg, prof.Name, a.Slot)
-		if compliant && forceRotateAll {
+		if compliant && breachPurge {
+			reason = "breach lockdown: revoking previous keys still in grace"
+		} else if compliant && opts.ForceRotateAll {
 			reason = "forced key rotation requested"
 		}
 		kid := fmt.Sprintf("k-%s-%s-%02d", stamp, tag, i+1)
-		automated := a.Readiness == inventory.ReadinessHotSwap ||
-			a.Readiness == inventory.ReadinessConfigSwap ||
-			a.Readiness == inventory.ReadinessAPIRotate
 		blocked := ""
 		if a.Readiness == inventory.ReadinessNeedsRefactor {
 			blocked = "code uses hardcoded primitive; migrate to obex keyring SDK first"
@@ -85,5 +209,19 @@ func BuildPlan(assets []inventory.Asset, prof profile.CryptoProfile, forceRotate
 			BlockedMsg: blocked,
 		})
 	}
-	return plan
+	return plan, nil
+}
+
+func hasPendingOldKeys(a inventory.Asset) bool {
+	if a.Connector == "keyring-file" {
+		if connectors.KeyringHasNonActiveKeys(a.Metadata["keyringFile"], a.Slot) {
+			return true
+		}
+	}
+	if a.Connector == "keyring-file" || a.Connector == "doppler" {
+		if rc := strings.TrimSpace(a.Metadata["retiringCount"]); rc != "" && rc != "0" {
+			return true
+		}
+	}
+	return false
 }

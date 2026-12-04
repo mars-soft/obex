@@ -8,6 +8,7 @@ struct SwapResultRowModel: Identifiable {
     let beforeAlg: String
     let afterAlg: String
     let newKeyId: String
+    let retireMode: String
     let detail: String
     let error: String
 }
@@ -35,6 +36,7 @@ struct SwapReportModel {
                 beforeAlg: r["beforeAlg"] as? String ?? "",
                 afterAlg: r["afterAlg"] as? String ?? "",
                 newKeyId: r["newKeyId"] as? String ?? "",
+                retireMode: r["retireMode"] as? String ?? "",
                 detail: r["detail"] as? String ?? "",
                 error: r["error"] as? String ?? ""
             )
@@ -181,7 +183,7 @@ struct SwapReportSheet: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(ObexTheme.inkMute)
                 }
-                Text(report.dryRun ? "Preflight check passed · no files changed" : "Staged → Canary verified → Promoted → Old key retired")
+                Text(stepsSummaryText(for: row))
                     .font(.system(size: 11))
                     .foregroundStyle(ObexTheme.live)
                 if !row.detail.isEmpty && !report.dryRun {
@@ -192,6 +194,35 @@ struct SwapReportSheet: View {
             }
         }
         .padding(.vertical, 12)
+    }
+
+    private func stepsSummaryText(for row: SwapResultRowModel) -> String {
+        if report.dryRun {
+            return "Preflight check passed · no files changed"
+        }
+        switch row.retireMode.lowercased() {
+        case "immediate":
+            return "Staged → Canary verified → Promoted → Old key revoked immediately"
+        case "reencrypt":
+            return "Staged → Canary verified → Promoted → Old key kept until DB re-encrypt"
+        case "ttl":
+            return "Staged → Canary verified → Promoted → Old key kept for TTL grace"
+        case "retired":
+            return "Staged → Canary verified → Promoted → Old key retired"
+        default:
+            break
+        }
+        let tail = (row.detail.components(separatedBy: " -> ").last ?? row.detail).lowercased()
+        if tail.contains("immediately") {
+            return "Staged → Canary verified → Promoted → Old key revoked immediately"
+        }
+        if tail.contains("re-encryption") || tail.contains("until confirmed") {
+            return "Staged → Canary verified → Promoted → Old key kept until DB re-encrypt"
+        }
+        if tail.contains("ttl grace") || tail.contains("verify-only") || tail.contains("decrypt-only") {
+            return "Staged → Canary verified → Promoted → Old key kept for TTL grace"
+        }
+        return "Staged → Canary verified → Promoted → Old key retired"
     }
 
     @ViewBuilder

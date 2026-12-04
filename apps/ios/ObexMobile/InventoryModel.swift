@@ -45,6 +45,9 @@ struct InventoryItem: Identifiable {
     let count: Int
     let currentAlg: String
     let targetAlg: String?
+    var targetAlgs: [String] = []
+    var retirePolicy: String = ""
+    var graceSeconds: Int = 0
     let tags: Set<String>
 
     var needsAction: Bool { targetAlg != nil }
@@ -111,6 +114,7 @@ enum InventoryParser {
         let raw = state["assets"] as? [[String: Any]] ?? []
         let plan = state["plan"] as? [String: Any] ?? [:]
         let byAsset = plan["byAsset"] as? [String: [String: Any]] ?? [:]
+        let targetAlgsMap = plan["targetAlgs"] as? [String: [String]] ?? [:]
 
         return raw.map { a in
             let id = a["id"] as? String ?? ""
@@ -180,6 +184,9 @@ enum InventoryParser {
                 count: Int(meta["count"] ?? "") ?? max(files.count, 1),
                 currentAlg: a["currentAlg"] as? String ?? "",
                 targetAlg: targetAlg,
+                targetAlgs: targetAlgsMap[id] ?? [],
+                retirePolicy: meta["retirePolicy"] ?? "",
+                graceSeconds: Int(meta["graceSeconds"] ?? "") ?? 0,
                 tags: tags
             )
         }

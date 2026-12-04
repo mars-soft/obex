@@ -7,7 +7,10 @@ tool (
 	golang.org/x/mobile/cmd/gomobile
 )
 
-require github.com/cloudflare/circl v1.6.5
+require (
+	github.com/cloudflare/circl v1.6.5
+	golang.org/x/crypto v0.59.0
+)
 
 require (
 	golang.org/x/mobile v0.0.0-20261117202452-47699113848a // indirect

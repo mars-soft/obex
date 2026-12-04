@@ -41,6 +41,9 @@ data class InventoryItem(
     val count: Int,
     val currentAlg: String,
     val targetAlg: String?,
+    val targetAlgs: List<String> = emptyList(),
+    val retirePolicy: String = "",
+    val graceSeconds: Long = 0L,
     val tags: Set<String>
 ) {
     val needsAction: Boolean get() = targetAlg != null
@@ -83,7 +86,9 @@ data class InventoryItem(
 object InventoryParser {
     fun parse(state: JSONObject): List<InventoryItem> {
         val raw = state.optJSONArray("assets") ?: return emptyList()
-        val byAsset = state.optJSONObject("plan")?.optJSONObject("byAsset") ?: JSONObject()
+        val planObj = state.optJSONObject("plan")
+        val byAsset = planObj?.optJSONObject("byAsset") ?: JSONObject()
+        val targetAlgsMap = planObj?.optJSONObject("targetAlgs") ?: JSONObject()
         val out = ArrayList<InventoryItem>(raw.length())
         for (i in 0 until raw.length()) {
             val a = raw.getJSONObject(i)
@@ -122,6 +127,14 @@ object InventoryParser {
 
             val issuer = meta.optString("issuer").ifBlank { inferIssuer(scope, a.optString("connector")) }
             val targetAlg = hint?.optString("targetAlg")?.takeIf { it.isNotBlank() }
+            val targetAlgArr = targetAlgsMap.optJSONArray(id)
+            val targetAlgs = ArrayList<String>()
+            if (targetAlgArr != null) {
+                for (j in 0 until targetAlgArr.length()) {
+                    val v = targetAlgArr.optString(j)
+                    if (v.isNotBlank()) targetAlgs.add(v)
+                }
+            }
 
             out.add(InventoryItem(
                 id = id,
@@ -142,6 +155,9 @@ object InventoryParser {
                 count = meta.optString("count").toIntOrNull() ?: files.size.coerceAtLeast(1),
                 currentAlg = a.optString("currentAlg"),
                 targetAlg = targetAlg,
+                targetAlgs = targetAlgs,
+                retirePolicy = meta.optString("retirePolicy"),
+                graceSeconds = meta.optString("graceSeconds").toLongOrNull() ?: 0L,
                 tags = tags
             ))
         }

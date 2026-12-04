@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
+	"github.com/mars-soft/obex/internal/inventory"
 	"github.com/mars-soft/obex/pkg/keyring"
 )
 
@@ -53,8 +55,11 @@ func (c *DopplerConnector) Stage(ctx context.Context, req SwapRequest) (PhaseRes
 		}
 		if kr == nil {
 			kr = &keyring.AEADKeyring{Active: req.NewKeyID, Keys: map[string]keyring.AEADKeyEntry{req.NewKeyID: entry}}
-		} else if err := kr.Stage(req.NewKeyID, entry); err != nil {
-			return PhaseResult{}, err
+		} else {
+			kr.AllowedAlgs = ensureAlgAllowed(kr.AllowedAlgs, req.TargetAlg)
+			if err := kr.Stage(req.NewKeyID, entry); err != nil {
+				return PhaseResult{}, err
+			}
 		}
 		payload, err := json.Marshal(kr)
 		if err != nil {
@@ -105,14 +110,16 @@ func (c *DopplerConnector) Promote(ctx context.Context, req SwapRequest, staged 
 		}
 		return PhaseResult{Detail: "promoted Doppler AEAD keyring active=" + req.NewKeyID}, dopplerSet(ctx, project, cfg, secret, string(payload))
 	}
-	prevVal, _ := exec.CommandContext(ctx, "doppler", "secrets", "get", secret, "--project", project, "--config", cfg, "--plain").Output()
 	nextVal, err := exec.CommandContext(ctx, "doppler", "secrets", "get", staged.Material["nextSecret"], "--project", project, "--config", cfg, "--plain").Output()
 	if err != nil {
 		return PhaseResult{}, err
 	}
-	if len(strings.TrimSpace(string(prevVal))) > 0 {
-		if err := dopplerSet(ctx, project, cfg, secret+"_PREVIOUS", strings.TrimSpace(string(prevVal))); err != nil {
-			return PhaseResult{}, err
+	if !req.Immediate {
+		prevVal, _ := exec.CommandContext(ctx, "doppler", "secrets", "get", secret, "--project", project, "--config", cfg, "--plain").Output()
+		if len(strings.TrimSpace(string(prevVal))) > 0 {
+			if err := dopplerSet(ctx, project, cfg, secret+"_PREVIOUS", strings.TrimSpace(string(prevVal))); err != nil {
+				return PhaseResult{}, err
+			}
 		}
 	}
 	return PhaseResult{Detail: "promoted Doppler secret " + secret}, dopplerSet(ctx, project, cfg, secret, strings.TrimSpace(string(nextVal)))
@@ -131,7 +138,13 @@ func (c *DopplerConnector) Verify(ctx context.Context, req SwapRequest, staged P
 
 func (c *DopplerConnector) Retire(ctx context.Context, req SwapRequest, staged PhaseResult) (PhaseResult, error) {
 	if req.DryRun {
-		return PhaseResult{Detail: "dry-run retire previous Doppler key"}, nil
+		if req.Immediate {
+			return PhaseResult{Detail: "dry-run revoke previous Doppler key immediately", Material: map[string]string{"retireMode": "immediate"}}, nil
+		}
+		if req.Asset.Slot == "aead" {
+			return PhaseResult{Detail: "dry-run keep previous Doppler AEAD key for decrypt-only until DB re-encryption sweep", Material: map[string]string{"retireMode": "reencrypt"}}, nil
+		}
+		return PhaseResult{Detail: "dry-run keep Doppler _PREVIOUS secret for rollover grace", Material: map[string]string{"retireMode": "ttl"}}, nil
 	}
 	project, cfg, secret := staged.Material["project"], staged.Material["config"], staged.Material["secret"]
 	if req.Asset.Slot == "aead" {
@@ -144,17 +157,114 @@ func (c *DopplerConnector) Retire(ctx context.Context, req SwapRequest, staged P
 			return PhaseResult{}, err
 		}
 		oldActive := staged.Material["oldActive"]
-		if oldActive != "" && oldActive != kr.Active {
-			_ = kr.Retire(oldActive)
+		pol, grace := keyring.EffectivePolicy(kr.RetirePolicy, kr.GraceSeconds, true)
+		now := time.Now().UTC()
+		detail := "no previous Doppler AEAD key to retire"
+		mode := "retired"
+		if req.Immediate || (oldActive != "" && oldActive != kr.Active) {
+			var rerr error
+			detail, mode, rerr = applyAEADRetire(kr, oldActive, pol, grace, req, now)
+			if rerr != nil {
+				return PhaseResult{}, rerr
+			}
 		}
 		payload, err := json.Marshal(kr)
 		if err != nil {
 			return PhaseResult{}, err
 		}
-		return PhaseResult{Detail: "retired previous AEAD key from Doppler keyring"}, dopplerSet(ctx, project, cfg, secret, string(payload))
+		if err := dopplerSet(ctx, project, cfg, secret, string(payload)); err != nil {
+			return PhaseResult{}, err
+		}
+		cnt, earliest := kr.RetiringSummary()
+		return PhaseResult{
+			Detail: detail,
+			Material: map[string]string{
+				"retireMode":    mode,
+				"retiringCount": fmt.Sprintf("%d", cnt),
+				"retireAfter":   earliest,
+				"activeKid":     kr.Active,
+			},
+		}, nil
 	}
 	_ = exec.CommandContext(ctx, "doppler", "secrets", "delete", staged.Material["nextSecret"], "--project", project, "--config", cfg, "--yes").Run()
-	return PhaseResult{Detail: "cleaned Doppler staging slot"}, nil
+	if req.Immediate {
+		prevName := secret + "_PREVIOUS"
+		prevVal, getErr := exec.CommandContext(ctx, "doppler", "secrets", "get", prevName, "--project", project, "--config", cfg, "--plain").Output()
+		if getErr == nil && len(strings.TrimSpace(string(prevVal))) > 0 {
+			delCmd := exec.CommandContext(ctx, "doppler", "secrets", "delete", prevName, "--project", project, "--config", cfg, "--yes")
+			if out, delErr := delCmd.CombinedOutput(); delErr != nil {
+				return PhaseResult{}, fmt.Errorf("obex: failed revoking Doppler %s: %s", prevName, strings.TrimSpace(string(out)))
+			}
+		}
+		return PhaseResult{
+			Detail:   "revoked Doppler " + prevName + " immediately",
+			Material: map[string]string{"retireMode": "immediate", "retiringCount": "0"},
+		}, nil
+	}
+	return PhaseResult{
+		Detail:   "cleaned Doppler staging slot (kept " + secret + "_PREVIOUS for rollover grace)",
+		Material: map[string]string{"retireMode": "ttl", "retiringCount": "1"},
+	}, nil
+}
+
+func RetireDueDoppler(ctx context.Context, asset inventory.Asset, now time.Time, dryRun, confirmReencrypted, force bool) (RetireOutcome, error) {
+	project := asset.Metadata["dopplerProject"]
+	cfg := asset.Metadata["dopplerConfig"]
+	secret := asset.Metadata["env"]
+	if secret == "" {
+		secret = asset.Name
+	}
+	if project == "" || cfg == "" {
+		return RetireOutcome{}, fmt.Errorf("obex: doppler asset %s missing dopplerProject/dopplerConfig", asset.ID)
+	}
+	if _, err := exec.LookPath("doppler"); err != nil {
+		return RetireOutcome{}, fmt.Errorf("obex: doppler cli not found")
+	}
+	if asset.Slot == "aead" {
+		raw, err := exec.CommandContext(ctx, "doppler", "secrets", "get", secret, "--project", project, "--config", cfg, "--plain").Output()
+		if err != nil {
+			return RetireOutcome{}, err
+		}
+		kr, err := keyring.ParseAEADKeyring(raw)
+		if err != nil {
+			return RetireOutcome{}, err
+		}
+		pol, _ := keyring.EffectivePolicy(kr.RetirePolicy, kr.GraceSeconds, true)
+		retired, remaining, missing := kr.RetireDueDetailed(now, confirmReencrypted, force)
+		if !dryRun && len(retired) > 0 {
+			payload, err := json.Marshal(kr)
+			if err != nil {
+				return RetireOutcome{Remaining: remaining, MissingDeadline: missing, ActiveKid: kr.Active, Policy: pol}, err
+			}
+			if err := dopplerSet(ctx, project, cfg, secret, string(payload)); err != nil {
+				return RetireOutcome{Remaining: remaining, MissingDeadline: missing, ActiveKid: kr.Active, Policy: pol}, err
+			}
+		}
+		_, earliest := kr.RetiringSummary()
+		return RetireOutcome{
+			Retired:             retired,
+			Remaining:           remaining,
+			MissingDeadline:     missing,
+			ActiveKid:           kr.Active,
+			EarliestRetireAfter: earliest,
+			Policy:              pol,
+		}, nil
+	}
+	prevName := secret + "_PREVIOUS"
+	prevVal, err := exec.CommandContext(ctx, "doppler", "secrets", "get", prevName, "--project", project, "--config", cfg, "--plain").Output()
+	if err != nil || len(strings.TrimSpace(string(prevVal))) == 0 {
+		return RetireOutcome{Policy: keyring.RetirePolicyTTL}, nil
+	}
+	if !force && !confirmReencrypted {
+		return RetireOutcome{Remaining: 1, Policy: keyring.RetirePolicyTTL}, nil
+	}
+	if !dryRun {
+		cmd := exec.CommandContext(ctx, "doppler", "secrets", "delete", prevName, "--project", project, "--config", cfg, "--yes")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return RetireOutcome{Remaining: 1, Policy: keyring.RetirePolicyTTL}, fmt.Errorf("obex: doppler delete %s failed: %s", prevName, string(out))
+		}
+	}
+	return RetireOutcome{Retired: []string{prevName}, Policy: keyring.RetirePolicyTTL}, nil
 }
 
 func (c *DopplerConnector) Rollback(_ context.Context, _ SwapRequest, _ PhaseResult) error {

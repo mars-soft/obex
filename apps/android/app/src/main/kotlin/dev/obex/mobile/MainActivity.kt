@@ -33,6 +33,8 @@ class MainActivity : Activity() {
     private var connError = ""
     private var lastReport: JSONObject? = null
     private var openReportOnComplete = false
+    private var lastSwapTargetAlg: String? = null
+    private var lastSwapForceAll = false
     private lateinit var jobController: JobController
     private lateinit var nodeActions: NodeActions
 
@@ -167,7 +169,7 @@ class MainActivity : Activity() {
         )
         inventoryScreen = InventoryScreen(
             activity = this,
-            onSwap = { ids, dryRun, forceAll -> triggerTargetedSwap(ids, dryRun, forceAll) },
+            onSwap = { ids, dryRun, forceAll, targetAlg -> triggerTargetedSwap(ids, dryRun, forceAll, targetAlg) },
             onCancelJob = { jobController.cancelActive() },
             onOpenLastReport = { lastReport?.let { openSwapReport(it, animate = false) } },
             onCopyPath = { nodeActions.sendPath(it) },
@@ -336,17 +338,18 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun triggerTargetedSwap(ids: List<String>, dryRun: Boolean, forceAll: Boolean) {
+    private fun triggerTargetedSwap(ids: List<String>, dryRun: Boolean, forceAll: Boolean, targetAlg: String? = null) {
         if (ids.isEmpty()) return
         val exec = {
             openReportOnComplete = true
-            runSignedSwap(dryRun = dryRun, assetIds = ids, forceAll = forceAll)
+            runSignedSwap(dryRun = dryRun, assetIds = ids, forceAll = forceAll, targetAlg = targetAlg)
         }
         if (dryRun) {
             exec()
         } else {
             val unit = if (ids.size == 1) "key" else "keys"
-            val label = "${ObexTheme.profileDisplayName(selectedProfile)} · ${ids.size} $unit"
+            val algSuffix = targetAlg?.takeIf { it.isNotBlank() }?.let { " → ${ObexTheme.formatAlg(it)}" }.orEmpty()
+            val label = "${ObexTheme.profileDisplayName(selectedProfile)} · ${ids.size} $unit$algSuffix"
             BiometricGate.confirmSwap(this, label, false) { exec() }
         }
     }
@@ -413,8 +416,8 @@ class MainActivity : Activity() {
             report = rep,
             animate = animate,
             retryableIds = jobController.lastRetryableIds,
-            onRotateTested = { ids -> triggerTargetedSwap(ids, dryRun = false, forceAll = false) },
-            onRetryFailed = { ids -> triggerTargetedSwap(ids, dryRun = false, forceAll = false) }
+            onRotateTested = { ids -> triggerTargetedSwap(ids, dryRun = false, forceAll = lastSwapForceAll, targetAlg = lastSwapTargetAlg) },
+            onRetryFailed = { ids -> triggerTargetedSwap(ids, dryRun = false, forceAll = lastSwapForceAll, targetAlg = lastSwapTargetAlg) }
         )
     }
 
@@ -439,9 +442,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun runSignedSwap(dryRun: Boolean, assetIds: List<String>, forceAll: Boolean) {
+    private fun runSignedSwap(dryRun: Boolean, assetIds: List<String>, forceAll: Boolean, targetAlg: String? = null) {
         val node = pairedNode ?: return
         val client = getClient() ?: return
+        lastSwapTargetAlg = targetAlg
+        lastSwapForceAll = forceAll
         inventoryScreen.setWhisper(if (dryRun) "Running dry run…" else "Rotating…")
         io.execute {
             try {
@@ -451,6 +456,9 @@ class MainActivity : Activity() {
                     .put("async", true)
                     .put("forceAll", forceAll)
                     .put("assetIds", JSONArray(assetIds))
+                if (!targetAlg.isNullOrBlank()) {
+                    payload.put("targetAlg", targetAlg)
+                }
                 client.signedPost("swap", "/api/v1/swap", payload, node.deviceId)
             } catch (e: Exception) {
                 openReportOnComplete = false

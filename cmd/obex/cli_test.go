@@ -84,7 +84,7 @@ func TestCLIScanPlanSwapAuditEndToEnd(t *testing.T) {
 	if err := cmdProfiles(); err != nil {
 		t.Fatalf("cmdProfiles: %v", err)
 	}
-	if err := cmdSwap(stateDir, []string{"--profile", "pq-hybrid-2026", "--dry-run=false"}); err != nil {
+	if err := cmdSwap(stateDir, []string{"--profile", "pq-hybrid-2026", "--dry-run=false", "--grace", "1h"}); err != nil {
 		t.Fatalf("cmdSwap live: %v", err)
 	}
 	afterLive, _ := os.ReadFile(krPath)
@@ -95,13 +95,48 @@ func TestCLIScanPlanSwapAuditEndToEnd(t *testing.T) {
 	if krAfterLive.Keys[krAfterLive.Active].Alg != keyring.AlgEdDSA {
 		t.Fatalf("expected rotated active alg EdDSA, got %s", krAfterLive.Keys[krAfterLive.Active].Alg)
 	}
-	if _, stillOld := krAfterLive.Keys["legacy-rsa-1"]; stillOld {
-		t.Fatalf("expected legacy-rsa-1 to be retired after swap")
+	oldEntry, stillOld := krAfterLive.Keys["legacy-rsa-1"]
+	if !stillOld || oldEntry.RetireAfter == "" {
+		t.Fatalf("expected legacy-rsa-1 to remain verify-only with retireAfter during planned swap, got stillOld=%v entry=%+v", stillOld, oldEntry)
+	}
+
+	if err := cmdRetire(stateDir, []string{}); err != nil {
+		t.Fatalf("cmdRetire during grace: %v", err)
+	}
+	afterGraceRetire, _ := os.ReadFile(krPath)
+	krAfterGraceRetire, _ := keyring.ParseSigningKeyring(afterGraceRetire)
+	if _, ok := krAfterGraceRetire.Keys["legacy-rsa-1"]; !ok {
+		t.Fatalf("expected cmdRetire to preserve legacy-rsa-1 while inside TTL grace window")
 	}
 
 	if err := cmdCheck(stateDir, []string{"--profile", "pq-hybrid-2026", "--repo", repoDir}); err != nil {
 		t.Fatalf("expected cmdCheck to pass after live rotation: %v", err)
 	}
+
+	if err := cmdSwap(stateDir, []string{"--profile", "symmetric-lockdown", "--dry-run=false"}); err != nil {
+		t.Fatalf("cmdSwap symmetric-lockdown: %v", err)
+	}
+	afterLockdown, _ := os.ReadFile(krPath)
+	krAfterLockdown, err := keyring.ParseSigningKeyring(afterLockdown)
+	if err != nil {
+		t.Fatalf("parse lockdown keyring: %v", err)
+	}
+	if krAfterLockdown.Keys[krAfterLockdown.Active].Alg != keyring.AlgHS256 {
+		t.Fatalf("expected lockdown active alg HS256, got %s", krAfterLockdown.Keys[krAfterLockdown.Active].Alg)
+	}
+	if _, stillEd := krAfterLockdown.Keys[krAfterLive.Active]; stillEd {
+		t.Fatalf("expected symmetric-lockdown breach swap to revoke previous active key immediately")
+	}
+
+	if err := cmdRetire(stateDir, []string{"--force"}); err != nil {
+		t.Fatalf("cmdRetire force: %v", err)
+	}
+	afterForce, _ := os.ReadFile(krPath)
+	krAfterForce, _ := keyring.ParseSigningKeyring(afterForce)
+	if len(krAfterForce.Keys) != 1 {
+		t.Fatalf("expected only active key after cmdRetire --force, got %d keys", len(krAfterForce.Keys))
+	}
+
 	if err := cmdAudit(stateDir, []string{"--limit", "20"}); err != nil {
 		t.Fatalf("cmdAudit failed: %v", err)
 	}

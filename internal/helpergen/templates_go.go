@@ -10,15 +10,18 @@ import (
 	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"hash"
 	"math/big"
 	"os"
 	"strings"
@@ -120,22 +123,28 @@ func (s *Signer) SignToken(payload []byte) (string, error) {
 	if !ok {
 		return "", errors.New("obex: unknown active key id")
 	}
-	if !isAlgAllowed(s.AllowedAlgs, []string{"EdDSA", "ES256", "HS256"}, entry.Alg) {
+	if !isAlgAllowed(s.AllowedAlgs, []string{"EdDSA", "ES256", "ES384", "HS256", "HS384", "HS512"}, entry.Alg) {
 		return "", fmt.Errorf("obex: algorithm disallowed by policy: %%s", entry.Alg)
 	}
 	hdrBytes, _ := json.Marshal(map[string]string{"alg": entry.Alg, "kid": s.Active, "typ": "JWT"})
 	signingInput := base64.RawURLEncoding.EncodeToString(hdrBytes) + "." + base64.RawURLEncoding.EncodeToString(payload)
 	var sig []byte
 	switch entry.Alg {
-	case "HS256":
+	case "HS256", "HS384", "HS512":
 		if strings.TrimSpace(entry.Secret) == "" {
-			return "", errors.New("obex: missing HS256 secret")
+			return "", errors.New("obex: missing HMAC secret")
 		}
 		sec, err := base64.RawURLEncoding.DecodeString(entry.Secret)
 		if err != nil || len(sec) == 0 {
-			return "", errors.New("obex: invalid HS256 secret")
+			return "", errors.New("obex: invalid HMAC secret")
 		}
-		mac := hmac.New(sha256.New, sec)
+		var newHash func() hash.Hash = sha256.New
+		if entry.Alg == "HS384" {
+			newHash = sha512.New384
+		} else if entry.Alg == "HS512" {
+			newHash = sha512.New
+		}
+		mac := hmac.New(newHash, sec)
 		mac.Write([]byte(signingInput))
 		sig = mac.Sum(nil)
 	case "EdDSA":
@@ -152,10 +161,10 @@ func (s *Signer) SignToken(payload []byte) (string, error) {
 			return "", errors.New("obex: expected ed25519 private key")
 		}
 		sig = ed25519.Sign(priv, []byte(signingInput))
-	case "ES256":
+	case "ES256", "ES384":
 		block, _ := pem.Decode([]byte(entry.PrivatePEM))
 		if block == nil {
-			return "", errors.New("obex: invalid ES256 privatePem")
+			return "", errors.New("obex: invalid ECDSA privatePem")
 		}
 		k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 		if err != nil {
@@ -165,14 +174,28 @@ func (s *Signer) SignToken(payload []byte) (string, error) {
 		if !ok {
 			return "", errors.New("obex: expected ecdsa private key")
 		}
-		h := sha256.Sum256([]byte(signingInput))
-		r, sv, err := ecdsa.Sign(rand.Reader, priv, h[:])
+		var digest []byte
+		partLen := 32
+		expectedCurve := elliptic.P256()
+		if entry.Alg == "ES384" {
+			h := sha512.Sum384([]byte(signingInput))
+			digest = h[:]
+			partLen = 48
+			expectedCurve = elliptic.P384()
+		} else {
+			h := sha256.Sum256([]byte(signingInput))
+			digest = h[:]
+		}
+		if priv.Curve != expectedCurve {
+			return "", errors.New("obex: ecdsa key curve mismatch")
+		}
+		r, sv, err := ecdsa.Sign(rand.Reader, priv, digest)
 		if err != nil {
 			return "", err
 		}
-		sig = make([]byte, 64)
-		r.FillBytes(sig[:32])
-		sv.FillBytes(sig[32:])
+		sig = make([]byte, partLen*2)
+		r.FillBytes(sig[:partLen])
+		sv.FillBytes(sig[partLen:])
 	default:
 		return "", fmt.Errorf("obex: unsupported signing alg: %%s", entry.Alg)
 	}
@@ -196,7 +219,7 @@ func (s *Signer) VerifyToken(token string) ([]byte, string, error) {
 		return nil, "", err
 	}
 	entry, ok := s.Keys[hdr.Kid]
-	if !ok || entry.Alg != hdr.Alg || !isAlgAllowed(s.AllowedAlgs, []string{"EdDSA", "ES256", "HS256"}, hdr.Alg) {
+	if !ok || entry.Alg != hdr.Alg || !isAlgAllowed(s.AllowedAlgs, []string{"EdDSA", "ES256", "ES384", "HS256", "HS384", "HS512"}, hdr.Alg) {
 		return nil, "", errors.New("obex: unknown key or disallowed alg")
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
@@ -205,15 +228,21 @@ func (s *Signer) VerifyToken(token string) ([]byte, string, error) {
 	}
 	signingInput := parts[0] + "." + parts[1]
 	switch entry.Alg {
-	case "HS256":
+	case "HS256", "HS384", "HS512":
 		if strings.TrimSpace(entry.Secret) == "" {
-			return nil, "", errors.New("obex: missing HS256 secret")
+			return nil, "", errors.New("obex: missing HMAC secret")
 		}
 		sec, err := base64.RawURLEncoding.DecodeString(entry.Secret)
 		if err != nil || len(sec) == 0 {
-			return nil, "", errors.New("obex: invalid HS256 secret")
+			return nil, "", errors.New("obex: invalid HMAC secret")
 		}
-		mac := hmac.New(sha256.New, sec)
+		var newHash func() hash.Hash = sha256.New
+		if entry.Alg == "HS384" {
+			newHash = sha512.New384
+		} else if entry.Alg == "HS512" {
+			newHash = sha512.New
+		}
+		mac := hmac.New(newHash, sec)
 		mac.Write([]byte(signingInput))
 		if !hmac.Equal(mac.Sum(nil), sig) {
 			return nil, "", errors.New("obex: invalid signature")
@@ -231,13 +260,17 @@ func (s *Signer) VerifyToken(token string) ([]byte, string, error) {
 		if !ok || !ed25519.Verify(pub, []byte(signingInput), sig) {
 			return nil, "", errors.New("obex: invalid signature")
 		}
-	case "ES256":
-		if len(sig) != 64 {
-			return nil, "", errors.New("obex: invalid ES256 signature length")
+	case "ES256", "ES384":
+		partLen := 32
+		if entry.Alg == "ES384" {
+			partLen = 48
+		}
+		if len(sig) != partLen*2 {
+			return nil, "", errors.New("obex: invalid ECDSA signature length")
 		}
 		block, _ := pem.Decode([]byte(entry.PublicPEM))
 		if block == nil {
-			return nil, "", errors.New("obex: invalid ES256 publicPem")
+			return nil, "", errors.New("obex: invalid ECDSA publicPem")
 		}
 		pubAny, err := x509.ParsePKIXPublicKey(block.Bytes)
 		if err != nil {
@@ -247,10 +280,22 @@ func (s *Signer) VerifyToken(token string) ([]byte, string, error) {
 		if !ok {
 			return nil, "", errors.New("obex: expected ecdsa public key")
 		}
-		h := sha256.Sum256([]byte(signingInput))
-		r := new(big.Int).SetBytes(sig[:32])
-		sv := new(big.Int).SetBytes(sig[32:])
-		if !ecdsa.Verify(pub, h[:], r, sv) {
+		var digest []byte
+		expectedCurve := elliptic.P256()
+		if entry.Alg == "ES384" {
+			h := sha512.Sum384([]byte(signingInput))
+			digest = h[:]
+			expectedCurve = elliptic.P384()
+		} else {
+			h := sha256.Sum256([]byte(signingInput))
+			digest = h[:]
+		}
+		if pub.Curve != expectedCurve {
+			return nil, "", errors.New("obex: ecdsa key curve mismatch")
+		}
+		r := new(big.Int).SetBytes(sig[:partLen])
+		sv := new(big.Int).SetBytes(sig[partLen:])
+		if !ecdsa.Verify(pub, digest, r, sv) {
 			return nil, "", errors.New("obex: invalid signature")
 		}
 	default:

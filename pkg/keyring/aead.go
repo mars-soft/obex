@@ -9,13 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 const (
-	AlgAES256GCM = "aes-256-gcm"
-	envelopeVer  = "v1"
-	gcmNonceSize = 12
-	gcmTagSize   = 16
+	AlgAES256GCM         = "aes-256-gcm"
+	AlgChaCha20Poly1305  = "chacha20-poly1305"
+	AlgXChaCha20Poly1305 = "xchacha20-poly1305"
+	envelopeVer          = "v1"
 )
 
 var (
@@ -26,18 +28,47 @@ var (
 )
 
 type AEADKeyEntry struct {
-	Alg string `json:"alg"`
-	Key string `json:"key"`
+	Alg         string `json:"alg"`
+	Key         string `json:"key"`
+	RetireAfter string `json:"retireAfter,omitempty"`
 }
 
 type AEADKeyring struct {
-	Active      string                  `json:"active"`
-	AllowedAlgs []string                `json:"allowedAlgs,omitempty"`
-	Keys        map[string]AEADKeyEntry `json:"keys"`
+	Active       string                  `json:"active"`
+	AllowedAlgs  []string                `json:"allowedAlgs,omitempty"`
+	RetirePolicy string                  `json:"retirePolicy,omitempty"`
+	GraceSeconds int64                   `json:"graceSeconds,omitempty"`
+	Keys         map[string]AEADKeyEntry `json:"keys"`
+}
+
+func isSupportedAEADAlg(alg string) bool {
+	switch alg {
+	case AlgAES256GCM, AlgChaCha20Poly1305, AlgXChaCha20Poly1305:
+		return true
+	default:
+		return false
+	}
+}
+
+func newAEADCipher(alg string, rawKey []byte) (cipher.AEAD, error) {
+	switch alg {
+	case AlgAES256GCM:
+		block, err := aes.NewCipher(rawKey)
+		if err != nil {
+			return nil, err
+		}
+		return cipher.NewGCM(block)
+	case AlgChaCha20Poly1305:
+		return chacha20poly1305.New(rawKey)
+	case AlgXChaCha20Poly1305:
+		return chacha20poly1305.NewX(rawKey)
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrUnsupportedAlg, alg)
+	}
 }
 
 func GenerateAEADKey(alg string) (AEADKeyEntry, error) {
-	if alg != AlgAES256GCM {
+	if !isSupportedAEADAlg(alg) {
 		return AEADKeyEntry{}, fmt.Errorf("%w: %s", ErrUnsupportedAlg, alg)
 	}
 	raw := make([]byte, 32)
@@ -67,8 +98,11 @@ func (k *AEADKeyring) Validate() error {
 	if _, ok := k.Keys[k.Active]; !ok {
 		return fmt.Errorf("%w: active %s", ErrUnknownKey, k.Active)
 	}
+	if err := ValidateRetireConfig(k.RetirePolicy, k.GraceSeconds); err != nil {
+		return err
+	}
 	for kid, entry := range k.Keys {
-		if entry.Alg != AlgAES256GCM {
+		if !isSupportedAEADAlg(entry.Alg) {
 			return fmt.Errorf("%w: %s on %s", ErrUnsupportedAlg, entry.Alg, kid)
 		}
 		raw, err := base64.RawURLEncoding.DecodeString(entry.Key)
@@ -83,7 +117,7 @@ func (k *AEADKeyring) Validate() error {
 
 func (k *AEADKeyring) isAllowed(alg string) bool {
 	if len(k.AllowedAlgs) == 0 {
-		return alg == AlgAES256GCM
+		return isSupportedAEADAlg(alg)
 	}
 	for _, a := range k.AllowedAlgs {
 		if a == alg {
@@ -107,21 +141,18 @@ func (k *AEADKeyring) Seal(plaintext, aad []byte) (string, error) {
 	}
 	defer clear(rawKey)
 
-	block, err := aes.NewCipher(rawKey)
+	aead, err := newAEADCipher(entry.Alg, rawKey)
 	if err != nil {
 		return "", err
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, gcmNonceSize)
+	nonce := make([]byte, aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	sealed := gcm.Seal(nil, nonce, plaintext, aad)
-	ct := sealed[:len(sealed)-gcmTagSize]
-	tag := sealed[len(sealed)-gcmTagSize:]
+	sealed := aead.Seal(nil, nonce, plaintext, aad)
+	tagSize := aead.Overhead()
+	ct := sealed[:len(sealed)-tagSize]
+	tag := sealed[len(sealed)-tagSize:]
 
 	return strings.Join([]string{
 		envelopeVer,
@@ -150,8 +181,18 @@ func (k *AEADKeyring) Open(envelope string, aad []byte) ([]byte, string, error) 
 		return nil, "", fmt.Errorf("%w: header %s != key %s", ErrInvalidEnvelope, alg, entry.Alg)
 	}
 
+	rawKey, err := base64.RawURLEncoding.DecodeString(entry.Key)
+	if err != nil {
+		return nil, "", err
+	}
+	defer clear(rawKey)
+
+	aead, err := newAEADCipher(entry.Alg, rawKey)
+	if err != nil {
+		return nil, "", err
+	}
 	nonce, err := base64.RawURLEncoding.DecodeString(parts[3])
-	if err != nil || len(nonce) != gcmNonceSize {
+	if err != nil || len(nonce) != aead.NonceSize() {
 		return nil, "", ErrInvalidEnvelope
 	}
 	ct, err := base64.RawURLEncoding.DecodeString(parts[4])
@@ -159,29 +200,15 @@ func (k *AEADKeyring) Open(envelope string, aad []byte) ([]byte, string, error) 
 		return nil, "", ErrInvalidEnvelope
 	}
 	tag, err := base64.RawURLEncoding.DecodeString(parts[5])
-	if err != nil || len(tag) != gcmTagSize {
+	if err != nil || len(tag) != aead.Overhead() {
 		return nil, "", ErrInvalidEnvelope
 	}
 
-	rawKey, err := base64.RawURLEncoding.DecodeString(entry.Key)
-	if err != nil {
-		return nil, "", err
-	}
-	defer clear(rawKey)
-
-	block, err := aes.NewCipher(rawKey)
-	if err != nil {
-		return nil, "", err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, "", err
-	}
 	combined := make([]byte, len(ct)+len(tag))
 	copy(combined, ct)
 	copy(combined[len(ct):], tag)
 
-	pt, err := gcm.Open(nil, nonce, combined, aad)
+	pt, err := aead.Open(nil, nonce, combined, aad)
 	if err != nil {
 		return nil, "", err
 	}
@@ -200,9 +227,12 @@ func (k *AEADKeyring) Stage(kid string, entry AEADKeyEntry) error {
 }
 
 func (k *AEADKeyring) Promote(kid string) error {
-	if _, ok := k.Keys[kid]; !ok {
+	entry, ok := k.Keys[kid]
+	if !ok {
 		return fmt.Errorf("%w: %s", ErrUnknownKey, kid)
 	}
+	entry.RetireAfter = ""
+	k.Keys[kid] = entry
 	k.Active = kid
 	return k.Validate()
 }

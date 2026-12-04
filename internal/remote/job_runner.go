@@ -18,8 +18,7 @@ func (m *JobManager) runBrokerBatch(
 	job *activeSwapJob,
 	connectorName string,
 	acts []engine.PlanAction,
-	actor string,
-	dryRun bool,
+	opts SwapOptions,
 	deferOnAuth bool,
 	resultsMu *sync.Mutex,
 	results *[]engine.ActionResult,
@@ -59,7 +58,7 @@ func (m *JobManager) runBrokerBatch(
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			res, kind, rawErr := m.executeOneWithBackoff(ctx, job, a, actor, dryRun)
+			res, metaUpdates, kind, rawErr := m.executeOneWithBackoff(ctx, job, a, opts)
 			if kind == connectors.ErrAuthRequired && deferOnAuth {
 				batchMu.Lock()
 				authPaused = true
@@ -76,12 +75,13 @@ func (m *JobManager) runBrokerBatch(
 			resultsMu.Lock()
 			*results = append(*results, res)
 			if res.Status == "ok" {
-				if !dryRun {
+				if !opts.DryRun {
 					now := time.Now().UTC()
 					u := a.Asset
 					u.CurrentAlg = a.TargetAlg
 					u.KeyID = a.NewKeyID
 					u.LastRotatedAt = &now
+					u.Metadata = mergeAssetMeta(u.Metadata, metaUpdates)
 					*updatedAssets = append(*updatedAssets, u)
 				}
 			} else if res.Status != "skipped" && kind != connectors.ErrPermanent {
@@ -103,16 +103,24 @@ func (m *JobManager) runBrokerBatch(
 	wg.Wait()
 }
 
-func (m *JobManager) executeOneWithBackoff(ctx context.Context, job *activeSwapJob, act engine.PlanAction, actor string, dryRun bool) (engine.ActionResult, connectors.ErrorKind, error) {
+func (m *JobManager) executeOneWithBackoff(ctx context.Context, job *activeSwapJob, act engine.PlanAction, opts SwapOptions) (engine.ActionResult, map[string]string, connectors.ErrorKind, error) {
+	actor := opts.Actor
 	conn, err := m.registry.Get(act.Asset.Connector)
 	if err != nil {
-		return failResult(act, "resolve", err), connectors.ErrPermanent, err
+		return failResult(act, "resolve", err), nil, connectors.ErrPermanent, err
 	}
-	req := connectors.SwapRequest{Asset: act.Asset, TargetAlg: act.TargetAlg, NewKeyID: act.NewKeyID, DryRun: dryRun}
+	req := connectors.SwapRequest{
+		Asset:       act.Asset,
+		TargetAlg:   act.TargetAlg,
+		NewKeyID:    act.NewKeyID,
+		DryRun:      opts.DryRun,
+		Immediate:   opts.Immediate,
+		GracePeriod: opts.GracePeriod,
+	}
 
 	for attempt := 0; attempt <= m.maxRetries; attempt++ {
 		if ctx.Err() != nil {
-			return cancelledResult(act), connectors.ErrCancelled, ctx.Err()
+			return cancelledResult(act), nil, connectors.ErrCancelled, ctx.Err()
 		}
 		staged, err := conn.Stage(ctx, req)
 		if err != nil {
@@ -127,7 +135,7 @@ func (m *JobManager) executeOneWithBackoff(ctx context.Context, job *activeSwapJ
 				job.mu.Unlock()
 				m.publishUpdate(job)
 				if !sleepContext(ctx, delay) {
-					return cancelledResult(act), connectors.ErrCancelled, ctx.Err()
+					return cancelledResult(act), nil, connectors.ErrCancelled, ctx.Err()
 				}
 				job.mu.Lock()
 				if job.snap.Status == "backing_off" {
@@ -136,7 +144,7 @@ func (m *JobManager) executeOneWithBackoff(ctx context.Context, job *activeSwapJ
 				job.mu.Unlock()
 				continue
 			}
-			return failResult(act, "stage", err), kind, err
+			return failResult(act, "stage", err), nil, kind, err
 		}
 		m.recordPhase(act, actor, "stage", "ok", staged.Detail)
 
@@ -149,7 +157,7 @@ func (m *JobManager) executeOneWithBackoff(ctx context.Context, job *activeSwapJ
 			_ = conn.Rollback(rbCtx, req, staged)
 			rbCancel()
 			kind, _ := connectors.ClassifyError(act.Asset.Connector, err)
-			return failResult(act, "verify-stage", err), kind, err
+			return failResult(act, "verify-stage", err), nil, kind, err
 		}
 		promoted, err := conn.Promote(ctx, req, staged)
 		if err != nil {
@@ -157,7 +165,7 @@ func (m *JobManager) executeOneWithBackoff(ctx context.Context, job *activeSwapJ
 			_ = conn.Rollback(rbCtx, req, staged)
 			rbCancel()
 			kind, _ := connectors.ClassifyError(act.Asset.Connector, err)
-			return failResult(act, "promote", err), kind, err
+			return failResult(act, "promote", err), nil, kind, err
 		}
 		m.recordPhase(act, actor, "promote", "ok", promoted.Detail)
 
@@ -169,24 +177,59 @@ func (m *JobManager) executeOneWithBackoff(ctx context.Context, job *activeSwapJ
 			_ = conn.Rollback(rbCtx, req, staged)
 			rbCancel()
 			kind, _ := connectors.ClassifyError(act.Asset.Connector, verErr)
-			return failResult(act, "verify-promote", verErr), kind, verErr
+			return failResult(act, "verify-promote", verErr), nil, kind, verErr
 		}
 		retCtx, retCancel := safeFinish()
 		retired, err := conn.Retire(retCtx, req, staged)
 		retCancel()
 		if err != nil {
 			kind, _ := connectors.ClassifyError(act.Asset.Connector, err)
-			return failResult(act, "retire", err), kind, err
+			return failResult(act, "retire", err), nil, kind, err
 		}
 		m.recordPhase(act, actor, "retire", "ok", retired.Detail)
+
+		mode := ""
+		var metaUpdates map[string]string
+		if retired.Material != nil {
+			mode = retired.Material["retireMode"]
+			metaUpdates = map[string]string{}
+			if v, ok := retired.Material["activeKid"]; ok && v != "" {
+				metaUpdates["activeKid"] = v
+			}
+			if v, ok := retired.Material["retiringCount"]; ok {
+				metaUpdates["retiringCount"] = v
+			}
+			if v, ok := retired.Material["retireAfter"]; ok {
+				metaUpdates["retireAfter"] = v
+			}
+		}
 
 		return engine.ActionResult{
 			AssetID: act.Asset.ID, AssetName: act.Asset.Name, Status: "ok",
 			BeforeAlg: act.Asset.CurrentAlg, AfterAlg: act.TargetAlg, NewKeyID: act.NewKeyID,
-			Detail: fmt.Sprintf("%s -> %s -> %s", staged.Detail, promoted.Detail, retired.Detail),
-		}, connectors.ErrNone, nil
+			RetireMode: mode,
+			Detail:     fmt.Sprintf("%s -> %s -> %s", staged.Detail, promoted.Detail, retired.Detail),
+		}, metaUpdates, connectors.ErrNone, nil
 	}
-	return failResult(act, "stage", fmt.Errorf("rate limit retries exhausted")), connectors.ErrRateLimited, nil
+	return failResult(act, "stage", fmt.Errorf("rate limit retries exhausted")), nil, connectors.ErrRateLimited, nil
+}
+
+func mergeAssetMeta(orig, updates map[string]string) map[string]string {
+	if len(updates) == 0 {
+		return orig
+	}
+	out := make(map[string]string, len(orig)+len(updates))
+	for k, v := range orig {
+		out[k] = v
+	}
+	for k, v := range updates {
+		if k == "retireAfter" && v == "" {
+			delete(out, k)
+			continue
+		}
+		out[k] = v
+	}
+	return out
 }
 
 func (m *JobManager) recordPhase(act engine.PlanAction, actor, phase, status, detail string) {

@@ -50,6 +50,8 @@ func main() {
 		err = cmdPlan(stateDir, os.Args[2:])
 	case "swap":
 		err = cmdSwap(stateDir, os.Args[2:])
+	case "retire":
+		err = cmdRetire(stateDir, os.Args[2:])
 	case "check":
 		err = cmdCheck(stateDir, os.Args[2:])
 	case "audit":
@@ -79,7 +81,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: obex <discover|scan|plan|swap|check|audit|profiles|serve|pair|prompt|playbook|helper|mcp|version> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: obex <discover|scan|plan|swap|retire|check|audit|profiles|serve|pair|prompt|playbook|helper|mcp|version> [flags]")
 }
 
 func resolvedVersion() string {
@@ -175,58 +177,6 @@ func cmdScan(stateDir string, args []string) error {
 	}
 	fmt.Printf("scanned %d assets (%d total in inventory)\n", len(assets), len(snap.Assets))
 	return nil
-}
-
-func cmdPlan(stateDir string, args []string) error {
-	fs := flag.NewFlagSet("plan", flag.ExitOnError)
-	profName := fs.String("profile", "pq-hybrid-2026", "target crypto profile")
-	force := fs.Bool("force-all", false, "rotate compliant assets too")
-	_ = fs.Parse(args)
-
-	store, err := inventory.Open(stateDir)
-	if err != nil {
-		return err
-	}
-	prof, err := profile.Resolve(*profName)
-	if err != nil {
-		return err
-	}
-	snap, err := store.LoadSnapshot()
-	if err != nil {
-		return err
-	}
-	return printJSON(engine.BuildPlan(snap.Assets, prof, *force))
-}
-
-func cmdSwap(stateDir string, args []string) error {
-	fs := flag.NewFlagSet("swap", flag.ExitOnError)
-	profName := fs.String("profile", "pq-hybrid-2026", "target crypto profile")
-	force := fs.Bool("force-all", false, "rotate compliant assets too")
-	dryRun := fs.Bool("dry-run", true, "simulate 3-phase swap without mutating")
-	assetFlag := fs.String("asset", "", "comma-separated asset IDs to target")
-	scopeFlag := fs.String("scope", "", "comma-separated scopes or prefixes (e.g. repo:app, host:, broker:github)")
-	_ = fs.Parse(args)
-
-	store, err := inventory.Open(stateDir)
-	if err != nil {
-		return err
-	}
-	prof, err := profile.Resolve(*profName)
-	if err != nil {
-		return err
-	}
-	snap, err := store.LoadSnapshot()
-	if err != nil {
-		return err
-	}
-	assets := filterCLIAssets(snap.Assets, *assetFlag, *scopeFlag)
-	plan := engine.BuildPlan(assets, prof, *force)
-	exec := engine.NewExecutor(store, connectors.NewDefaultRegistry())
-	rep, err := exec.Execute(context.Background(), plan, "cli", *dryRun)
-	if err != nil {
-		return err
-	}
-	return printJSON(rep)
 }
 
 func filterCLIAssets(assets []inventory.Asset, assetCSV, scopeCSV string) []inventory.Asset {

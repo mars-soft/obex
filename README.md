@@ -31,7 +31,7 @@ Everyone is worried about RSA and public-key encryption getting cracked — by q
 | --- | --- |
 | **"What if RSA or elliptic-curve encryption breaks tomorrow?"** | Switch **Protection level** (**Quantum-ready** or **Emergency lockdown**) right from the home screen. Obex immediately re-plans your fleet and hot-swaps every managed signing key into NIST FIPS 204 `ML-DSA-65` or quantum-resistant symmetric `HMAC-256` (`HS256`) with a signed audit trail. |
 | **"I don't even know where all our keys and weak ciphers live."** | `obex discover` scans local hosts (OpenSSH, GPG, Tailscale), repositories (`*.obex-keyring.json`, `.env` schemas, hardcoded crypto calls), and cloud brokers (including post-quantum `age1pq1` backup keys) — reporting only real, observed assets. |
-| **"Key rotations break production and log everyone out."** | Obex uses an atomic **4-phase hot-swap** (`Stage → Verify canary → Promote → Retire`). Old tokens stay valid during cutover, canary verification runs before promotion, and any error rolls back automatically. |
+| **"Key rotations break production and log everyone out."** | Obex uses an atomic **4-phase hot-swap** (`Stage → Verify canary → Promote → Grace/Retire`). Planned swaps keep old signing keys verify-only for **1× token TTL** and old AEAD keys decrypt-only until DB re-encryption completes (`obex retire` prunes expired keys safely), while breach rotations (`symmetric-lockdown` or `-immediate`) revoke compromised keys immediately. |
 | **"My laptop got stolen or a token leaked and I'm away from my desk."** | Open Obex on your phone, pass Face ID / Biometrics, and open **Emergency kill-switch**. Pre-approved containment playbooks run **directly from your phone** using credentials locked in your phone's Secure Enclave / StrongBox — no server required. |
 | **"Hardcoded legacy crypto keeps sneaking back into repos."** | Run `obex check` in CI to fail PRs that reintroduce banned algorithms, and tap **Copy fix list** (`obex prompt`) to copy exact file-and-line remediation instructions for any manual code fix. |
 
@@ -39,14 +39,14 @@ Everyone is worried about RSA and public-key encryption getting cracked — by q
 
 ## Download & Install
 
-Direct downloads for the latest release (**v0.2.5** — see [CHANGELOG.md](CHANGELOG.md) and [All Releases](https://github.com/mars-soft/obex/releases/latest), verify with [`SHA256SUMS`](https://github.com/mars-soft/obex/releases/download/v0.2.5/SHA256SUMS)):
+Direct downloads for the latest release (**v0.2.6** — see [CHANGELOG.md](CHANGELOG.md) and [All Releases](https://github.com/mars-soft/obex/releases/latest), verify with [`SHA256SUMS`](https://github.com/mars-soft/obex/releases/download/v0.2.6/SHA256SUMS)):
 
 | Platform | Direct Download | How to install |
 | --- | --- | --- |
-| **Android (9+)** | [`obex_v0.2.5_android.apk`](https://github.com/mars-soft/obex/releases/download/v0.2.5/obex_v0.2.5_android.apk) *(signed release)* | Download on your phone and tap to install — or track `https://github.com/mars-soft/obex` in [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates. |
-| **iOS (17+)** | [`obex_v0.2.5_ios_unsigned.ipa`](https://github.com/mars-soft/obex/releases/download/v0.2.5/obex_v0.2.5_ios_unsigned.ipa) *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
-| **Linux CLI** | [`linux_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.5/obex_v0.2.5_linux_amd64.tar.gz) · [`linux_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.5/obex_v0.2.5_linux_arm64.tar.gz) | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
-| **macOS CLI** | [`darwin_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.5/obex_v0.2.5_darwin_arm64.tar.gz) *(Apple Silicon)* · [`darwin_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.5/obex_v0.2.5_darwin_amd64.tar.gz) *(Intel)* | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
+| **Android (9+)** | [`obex_v0.2.6_android.apk`](https://github.com/mars-soft/obex/releases/download/v0.2.6/obex_v0.2.6_android.apk) *(signed release)* | Download on your phone and tap to install — or track `https://github.com/mars-soft/obex` in [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates. |
+| **iOS (17+)** | [`obex_v0.2.6_ios_unsigned.ipa`](https://github.com/mars-soft/obex/releases/download/v0.2.6/obex_v0.2.6_ios_unsigned.ipa) *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
+| **Linux CLI** | [`linux_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.6/obex_v0.2.6_linux_amd64.tar.gz) · [`linux_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.6/obex_v0.2.6_linux_arm64.tar.gz) | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
+| **macOS CLI** | [`darwin_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.6/obex_v0.2.6_darwin_arm64.tar.gz) *(Apple Silicon)* · [`darwin_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.6/obex_v0.2.6_darwin_amd64.tar.gz) *(Intel)* | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
 
 ---
 
@@ -88,25 +88,30 @@ pub = subprocess.check_output(
 ).decode()
 (out / "api-jwt.obex-keyring.json").write_text(json.dumps({
     "active": "legacy-rsa-1",
+    "retirePolicy": "ttl",
+    "graceSeconds": 3600,
     "keys": {"legacy-rsa-1": {"alg": "RS256", "private": pem, "public": pub}},
 }, indent=2))
 PY
 
 export OBEX_STATE_DIR="$DEMO/state"
 
-# 1. Scan the repo — Obex discovers the RS256 keyring automatically
+# 1. Scan the repo — Obex discovers the RS256 keyring and its 1h TTL policy
 obex scan -repos "$DEMO/demo-app" -host=false
 
 # 2. Preview what Normal protection wants to fix (zero disk changes)
 obex swap -profile pq-hybrid-2026
 
-# 3. Rotate LIVE: RS256 -> EdDSA (stages new key, verifies canary, promotes, retires RSA)
+# 3. Planned rotation LIVE: RS256 -> EdDSA (keeps legacy-rsa-1 verify-only for 1h TTL)
 obex swap -profile pq-hybrid-2026 -dry-run=false
 
-# 4. Simulate a total public-key break: rotate LIVE EdDSA -> quantum-resistant HS256
+# 4. Safe deferred cleanup (keeps keys in grace; removes keys once retireAfter expires)
+obex retire
+
+# 5. Simulate an active breach: rotate LIVE EdDSA -> HS256 and revoke old keys immediately
 obex swap -profile symmetric-lockdown -dry-run=false
 
-# 5. Verify the Ed25519-signed, SHA-256 hash-chained audit log
+# 6. Verify the Ed25519-signed, SHA-256 hash-chained audit log
 obex audit
 ```
 
@@ -124,13 +129,13 @@ obex audit
       "status": "ok",
       "beforeAlg": "RS256",
       "afterAlg": "EdDSA",
-      "detail": "staged signing key k-...-01 (EdDSA) alongside legacy-rsa-1 -> promoted signing active key -> retired signing key legacy-rsa-1"
+      "detail": "staged signing key k-...-01 (EdDSA) alongside legacy-rsa-1 -> promoted signing active key to k-...-01 -> kept signing key legacy-rsa-1 for verify-only until ... (1h0m0s TTL grace)"
     }
   ]
 }
 ```
 
-And after `symmetric-lockdown`, `api-jwt.obex-keyring.json` holds only the newly promoted `HS256` symmetric key — every legacy RSA and EdDSA key is gone, and `obex audit` returns `"verified": true` across every phase.
+During planned rotations, `legacy-rsa-1` stays verify-only in `keys{}` until its `retireAfter` timestamp passes and `obex retire` prunes it cleanly (for AEAD encryption-at-rest keyrings, old decrypt keys stay indefinitely until `obex retire -confirm-reencrypted`). Under `symmetric-lockdown` (or `obex swap -immediate`), compromised keys are deleted immediately so stolen tokens stop working at once, and `obex audit` returns `"verified": true` across every phase.
 
 ---
 
@@ -139,14 +144,14 @@ And after `symmetric-lockdown`, `api-jwt.obex-keyring.json` holds only the newly
 To move all first-party signing and encryption calls in a repository into **one fixed-format helper file** backed by `OBEX_KEYRING_JSON` (Doppler/production env) or `*.obex-keyring.json` (local dev), run `obex helper init`:
 
 ```bash
-obex helper init --lang ts --dir src/lib --name app-crypto --env OBEX_KEYRING_JSON
+obex helper init --lang ts --dir src/lib --name app-crypto --env OBEX_KEYRING_JSON --with-keyring --alg EdDSA --retire-policy ttl --ttl 1h
 ```
 
-Supported languages: `--lang ts` (`obex-crypto.ts`), `--lang go` (`obex_crypto.go`), `--lang py` (`obex_crypto.py`). Follow [skills/obex-migrate/SKILL.md](skills/obex-migrate/SKILL.md) to migrate first-party call sites once while keeping **vendor-locked** third-party protocols (Google FCM/OAuth, Cloudflare Access JWTs, external OIDC/JWKS, WebAuthn) untouched.
+Supported languages: `--lang ts` (`obex-crypto.ts`), `--lang go` (`obex_crypto.go`), `--lang py` (`obex_crypto.py`). Each keyring declares its retirement policy once (`"ttl"` + `graceSeconds` for session/JWT keys, `"reencrypt"` for AEAD encryption-at-rest keys, `"immediate"` for zero-TTL keys) so planned `obex swap` keeps in-flight tokens and encrypted rows working while `obex retire` / `obex retire -confirm-reencrypted` prunes expired keys safely — and `symmetric-lockdown` / `-immediate` still revokes immediately during a breach. You can also target any specific protocol per key or per slot directly from mobile, API (`targetAlg` / `slotOverrides`), or CLI (`obex swap -alg ML-DSA-87`, `-alg ES384`, `-alg HS512`, `-alg xchacha20-poly1305`, or `-slot-alg sign.software=ML-DSA-87,aead=xchacha20-poly1305`). Follow [skills/obex-migrate/SKILL.md](skills/obex-migrate/SKILL.md) to migrate first-party call sites once while keeping **vendor-locked** third-party protocols (Google FCM/OAuth, Cloudflare Access JWTs, external OIDC/JWKS, WebAuthn) untouched.
 
 For **Cloudflare TLS**, Obex probes live edge `X25519MLKEM768` handshakes plus zone `min_tls_version`, `tls_1_3`, and `origin_post_quantum_encryption`, and can upgrade zones to TLS 1.3 + `X25519MLKEM768` in one tap with automatic rollback if verification fails.
 
-You can also use the included runtime SDKs (`pkg/keyring` for Go, `sdk/ts` `@mars-soft/keyring` for Node/TS) directly. During a swap, Obex writes the new key alongside the old one, verifies signing/encryption with a canary, switches `active`, and retires the old key cleanly.
+You can also use the included runtime SDKs (`pkg/keyring` for Go, `sdk/ts` `@mars-soft/keyring` for Node/TS) directly. During a planned swap, Obex writes the new key alongside the old one, verifies signing/encryption with a canary, switches `active`, and marks the old key verify/decrypt-only for its declared TTL or DB re-encryption window.
 
 ### Go (`pkg/keyring`)
 
@@ -264,7 +269,7 @@ obex prompt -profile pq-hybrid-2026 -copy
 ## Building Release Archives & Installers
 
 ```bash
-./scripts/build-release.sh v0.2.5
+./scripts/build-release.sh v0.2.6
 ```
 
 Verifies README/skill label sync, builds stripped `linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm64` CLI archives, builds and verifies the signed Android APK when Android SDK + keystore variables are set, writes `SHA256SUMS`, and prints the full release receipt checklist (CLI, Android APK, iOS IPA, README, playbooks/skill, and website).

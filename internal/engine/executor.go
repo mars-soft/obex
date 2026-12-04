@@ -10,14 +10,15 @@ import (
 )
 
 type ActionResult struct {
-	AssetID   string `json:"assetId"`
-	AssetName string `json:"assetName"`
-	Status    string `json:"status"`
-	BeforeAlg string `json:"beforeAlg"`
-	AfterAlg  string `json:"afterAlg"`
-	NewKeyID  string `json:"newKeyId"`
-	Detail    string `json:"detail"`
-	Error     string `json:"error,omitempty"`
+	AssetID    string `json:"assetId"`
+	AssetName  string `json:"assetName"`
+	Status     string `json:"status"`
+	BeforeAlg  string `json:"beforeAlg"`
+	AfterAlg   string `json:"afterAlg"`
+	NewKeyID   string `json:"newKeyId"`
+	RetireMode string `json:"retireMode,omitempty"`
+	Detail     string `json:"detail"`
+	Error      string `json:"error,omitempty"`
 }
 
 type ExecutionReport struct {
@@ -57,7 +58,27 @@ func (e *Executor) SetPhaseObserver(fn func(PhaseEvent)) {
 	e.onPhase = fn
 }
 
+type ExecuteOptions struct {
+	Actor       string
+	DryRun      bool
+	Immediate   bool
+	GracePeriod time.Duration
+}
+
 func (e *Executor) Execute(ctx context.Context, plan SwapPlan, actor string, dryRun bool) (ExecutionReport, error) {
+	return e.ExecuteWithOptions(ctx, plan, ExecuteOptions{
+		Actor:     actor,
+		DryRun:    dryRun,
+		Immediate: plan.ProfileName == "symmetric-lockdown",
+	})
+}
+
+func (e *Executor) ExecuteWithOptions(ctx context.Context, plan SwapPlan, opts ExecuteOptions) (ExecutionReport, error) {
+	if plan.ProfileName == "symmetric-lockdown" {
+		opts.Immediate = true
+	}
+	actor := opts.Actor
+	dryRun := opts.DryRun
 	report := ExecutionReport{
 		ProfileName: plan.ProfileName,
 		DryRun:      dryRun,
@@ -86,7 +107,7 @@ func (e *Executor) Execute(ctx context.Context, plan SwapPlan, actor string, dry
 			continue
 		}
 
-		res := e.runThreePhase(ctx, act, actor, dryRun)
+		res, metaUpdates := e.runThreePhase(ctx, act, opts)
 		report.Results = append(report.Results, res)
 		if res.Status == "ok" {
 			report.Succeeded++
@@ -96,6 +117,7 @@ func (e *Executor) Execute(ctx context.Context, plan SwapPlan, actor string, dry
 				a.CurrentAlg = act.TargetAlg
 				a.KeyID = act.NewKeyID
 				a.LastRotatedAt = &now
+				a.Metadata = cloneAndMergeMetadata(a.Metadata, metaUpdates)
 				updatedAssets = append(updatedAssets, a)
 			}
 		} else {
@@ -112,56 +134,94 @@ func (e *Executor) Execute(ctx context.Context, plan SwapPlan, actor string, dry
 	return report, nil
 }
 
-func (e *Executor) runThreePhase(ctx context.Context, act PlanAction, actor string, dryRun bool) ActionResult {
+func (e *Executor) runThreePhase(ctx context.Context, act PlanAction, opts ExecuteOptions) (ActionResult, map[string]string) {
+	actor := opts.Actor
 	conn, err := e.registry.Get(act.Asset.Connector)
 	if err != nil {
-		return e.recordFail(act, actor, "resolve", err)
+		return e.recordFail(act, actor, "resolve", err), nil
 	}
 	req := connectors.SwapRequest{
-		Asset:     act.Asset,
-		TargetAlg: act.TargetAlg,
-		NewKeyID:  act.NewKeyID,
-		DryRun:    dryRun,
+		Asset:       act.Asset,
+		TargetAlg:   act.TargetAlg,
+		NewKeyID:    act.NewKeyID,
+		DryRun:      opts.DryRun,
+		Immediate:   opts.Immediate,
+		GracePeriod: opts.GracePeriod,
 	}
 
 	staged, err := conn.Stage(ctx, req)
 	if err != nil {
-		return e.recordFail(act, actor, "stage", err)
+		return e.recordFail(act, actor, "stage", err), nil
 	}
 	e.logPhase(act, actor, "stage", "ok", staged.Detail)
 
 	if err := conn.Verify(ctx, req, staged); err != nil {
 		_ = conn.Rollback(ctx, req, staged)
-		return e.recordFail(act, actor, "verify-stage", err)
+		return e.recordFail(act, actor, "verify-stage", err), nil
 	}
 
 	promoted, err := conn.Promote(ctx, req, staged)
 	if err != nil {
 		_ = conn.Rollback(ctx, req, staged)
-		return e.recordFail(act, actor, "promote", err)
+		return e.recordFail(act, actor, "promote", err), nil
 	}
 	e.logPhase(act, actor, "promote", "ok", promoted.Detail)
 
 	if err := conn.Verify(ctx, req, staged); err != nil {
 		_ = conn.Rollback(ctx, req, staged)
-		return e.recordFail(act, actor, "verify-promote", err)
+		return e.recordFail(act, actor, "verify-promote", err), nil
 	}
 
 	retired, err := conn.Retire(ctx, req, staged)
 	if err != nil {
-		return e.recordFail(act, actor, "retire", err)
+		return e.recordFail(act, actor, "retire", err), nil
 	}
 	e.logPhase(act, actor, "retire", "ok", retired.Detail)
 
-	return ActionResult{
-		AssetID:   act.Asset.ID,
-		AssetName: act.Asset.Name,
-		Status:    "ok",
-		BeforeAlg: act.Asset.CurrentAlg,
-		AfterAlg:  act.TargetAlg,
-		NewKeyID:  act.NewKeyID,
-		Detail:    fmt.Sprintf("%s -> %s -> %s", staged.Detail, promoted.Detail, retired.Detail),
+	mode := ""
+	var metaUpdates map[string]string
+	if retired.Material != nil {
+		mode = retired.Material["retireMode"]
+		metaUpdates = map[string]string{}
+		if v, ok := retired.Material["activeKid"]; ok && v != "" {
+			metaUpdates["activeKid"] = v
+		}
+		if v, ok := retired.Material["retiringCount"]; ok {
+			metaUpdates["retiringCount"] = v
+		}
+		if v, ok := retired.Material["retireAfter"]; ok {
+			metaUpdates["retireAfter"] = v
+		}
 	}
+
+	return ActionResult{
+		AssetID:    act.Asset.ID,
+		AssetName:  act.Asset.Name,
+		Status:     "ok",
+		BeforeAlg:  act.Asset.CurrentAlg,
+		AfterAlg:   act.TargetAlg,
+		NewKeyID:   act.NewKeyID,
+		RetireMode: mode,
+		Detail:     fmt.Sprintf("%s -> %s -> %s", staged.Detail, promoted.Detail, retired.Detail),
+	}, metaUpdates
+}
+
+func cloneAndMergeMetadata(orig, updates map[string]string) map[string]string {
+	if len(orig) == 0 && len(updates) == 0 {
+		return orig
+	}
+	out := make(map[string]string, len(orig)+len(updates))
+	for k, v := range orig {
+		out[k] = v
+	}
+	for k, v := range updates {
+		if k == "retireAfter" && v == "" {
+			delete(out, k)
+			continue
+		}
+		out[k] = v
+	}
+	return out
 }
 
 func (e *Executor) logPhase(act PlanAction, actor, phase, status, detail string) {

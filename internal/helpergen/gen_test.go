@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mars-soft/obex/pkg/keyring"
 )
@@ -69,6 +70,10 @@ assert.throws(() => signer1.verifyToken(
 ));
 const badCipher = loadAEADKeyring({ rawJson: JSON.stringify({ active: "k1", allowedAlgs: ["aes-256-cbc"], keys: { k1: { alg: "aes-256-cbc", key: rawAead.keys[rawAead.active].key } } }) });
 assert.throws(() => badCipher.sealData("nope"));
+const chachaSpec = { active: "c1", allowedAlgs: ["aes-256-gcm", "chacha20-poly1305"], keys: { c1: { alg: "chacha20-poly1305", key: rawAead.keys[rawAead.active].key } } };
+const chachaCipher = loadAEADKeyring({ rawJson: JSON.stringify(chachaSpec) });
+const chachaEnv = chachaCipher.sealData("hello-chacha", "aad-2");
+assert.equal(chachaCipher.openData(chachaEnv, "aad-2").plaintext.toString("utf8"), "hello-chacha");
 console.log("TS_HELPER_OK");
 `
 	runner := filepath.Join(dir, "run.mjs")
@@ -236,5 +241,88 @@ print("PY_HELPER_OK")
 	}
 	if !strings.Contains(string(out), "PY_HELPER_OK") {
 		t.Fatalf("unexpected python output: %s", string(out))
+	}
+}
+
+func TestGenerateStarterKeyringRetirePolicies(t *testing.T) {
+	dir := t.TempDir()
+	resTTL, err := Generate(Options{
+		Lang:         "ts",
+		Dir:          dir,
+		Name:         "jwt-ttl",
+		Alg:          "EdDSA",
+		RetirePolicy: "ttl",
+		TTL:          time.Hour,
+		WithKeyring:  true,
+		Force:        true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resTTL.RetirePolicy != keyring.RetirePolicyTTL || resTTL.GraceSeconds != 3600 {
+		t.Fatalf("unexpected ttl result: %+v", resTTL)
+	}
+	rawTTL, _ := os.ReadFile(resTTL.KeyringPath)
+	krTTL, err := keyring.ParseSigningKeyring(rawTTL)
+	if err != nil || krTTL.RetirePolicy != keyring.RetirePolicyTTL || krTTL.GraceSeconds != 3600 {
+		t.Fatalf("unexpected parsed ttl keyring: %+v err=%v", krTTL, err)
+	}
+
+	resAEAD, err := Generate(Options{
+		Lang:        "ts",
+		Dir:         dir,
+		Name:        "db-enc",
+		Alg:         "aes-256-gcm",
+		WithKeyring: true,
+		Force:       true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resAEAD.RetirePolicy != keyring.RetirePolicyReencrypt || resAEAD.GraceSeconds != 0 {
+		t.Fatalf("unexpected AEAD default policy: %+v", resAEAD)
+	}
+
+	resImm, err := Generate(Options{
+		Lang:         "ts",
+		Dir:          dir,
+		Name:         "webhook",
+		Alg:          "HS256",
+		RetirePolicy: "immediate",
+		WithKeyring:  true,
+		Force:        true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resImm.RetirePolicy != keyring.RetirePolicyImmediate || resImm.GraceSeconds != 0 {
+		t.Fatalf("unexpected immediate policy: %+v", resImm)
+	}
+
+	if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "bad", RetirePolicy: "bogus", WithKeyring: true, Force: true}); err == nil {
+		t.Fatal("expected invalid retire policy to fail")
+	}
+	if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "neg", TTL: -time.Second, WithKeyring: true, Force: true}); err == nil {
+		t.Fatal("expected negative ttl to fail")
+	}
+	if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "subsec", TTL: 500 * time.Millisecond, WithKeyring: true, Force: true}); err == nil {
+		t.Fatal("expected sub-second ttl to fail")
+	}
+	if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "nokr", RetirePolicy: "ttl", TTL: time.Hour, WithKeyring: false, Force: true}); err == nil {
+		t.Fatal("expected --retire-policy/--ttl without --with-keyring to fail")
+	}
+	for _, alg := range []string{"ES384", "HS384", "HS512", "chacha20-poly1305"} {
+		r, err := Generate(Options{Lang: "ts", Dir: dir, Name: "alg-" + strings.ToLower(alg), Alg: alg, WithKeyring: true, Force: true})
+		if err != nil || r.Alg != alg {
+			t.Fatalf("expected starter keyring for %s, got res=%+v err=%v", alg, r, err)
+		}
+	}
+	for _, alg := range []string{"ML-DSA-65", "ML-DSA-87", "xchacha20-poly1305"} {
+		if _, err := Generate(Options{Lang: "ts", Dir: dir, Name: "sdk-" + strings.ToLower(alg), Alg: alg, WithKeyring: true, Force: true}); err == nil {
+			t.Fatalf("expected %s to require pkg/keyring rather than standalone helper", alg)
+		}
+	}
+	if _, err := Generate(Options{Lang: "go", Dir: dir, Name: "go-chacha", Alg: "chacha20-poly1305", WithKeyring: true, Force: true}); err == nil {
+		t.Fatal("expected go standalone helper to reject chacha20-poly1305")
 	}
 }

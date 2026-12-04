@@ -3,11 +3,29 @@ import SwiftUI
 struct AssetSheetView: View {
     @Environment(\.dismiss) private var dismiss
     let item: InventoryItem
-    let onRotate: ([String], Bool, Bool) -> Void
+    let onRotate: ([String], Bool, Bool, String?) -> Void
     let onCopyPath: (String) -> Void
 
     @State private var copiedLabel = ""
     @State private var notesExpanded = false
+    @State private var selectedAlg: String = ""
+
+    init(
+        item: InventoryItem,
+        onRotate: @escaping ([String], Bool, Bool, String?) -> Void,
+        onCopyPath: @escaping (String) -> Void
+    ) {
+        self.item = item
+        self.onRotate = onRotate
+        self.onCopyPath = onCopyPath
+        let initial = item.targetAlgs.first(where: { t in
+            item.targetAlg.map { t.caseInsensitiveCompare($0) == .orderedSame } ?? false
+        })
+            ?? item.targetAlgs.first(where: { $0.caseInsensitiveCompare(item.currentAlg) == .orderedSame })
+            ?? item.targetAlgs.first
+            ?? ""
+        _selectedAlg = State(initialValue: initial)
+    }
 
     private var kindLabel: String {
         switch item.kind {
@@ -17,9 +35,39 @@ struct AssetSheetView: View {
         }
     }
 
+    private var activeTargetAlg: String? {
+        if item.targetAlgs.count > 1 && !selectedAlg.isEmpty {
+            return selectedAlg
+        }
+        return item.targetAlg
+    }
+
     private var algText: String {
         let cur = ObexTheme.formatAlg(item.currentAlg)
-        return item.targetAlg.map { "\(cur) → \(ObexTheme.formatAlg($0))" } ?? cur
+        if let target = activeTargetAlg, target.caseInsensitiveCompare(item.currentAlg) != .orderedSame {
+            return "\(cur) → \(ObexTheme.formatAlg(target))"
+        }
+        return cur
+    }
+
+    private var retirePolicyLabel: String {
+        switch item.retirePolicy.lowercased() {
+        case "reencrypt": return "Hold old key decrypt-only until DB re-encryption sweep"
+        case "immediate": return "Immediate retirement on swap"
+        case "": return ""
+        default:
+            if item.graceSeconds > 0 {
+                return "1x TTL grace (\(formatGraceSeconds(item.graceSeconds)))"
+            }
+            return "1x TTL grace (24h)"
+        }
+    }
+
+    private func formatGraceSeconds(_ secs: Int) -> String {
+        if secs % 86400 == 0 { return "\(secs / 86400)d" }
+        if secs % 3600 == 0 { return "\(secs / 3600)h" }
+        if secs % 60 == 0 { return "\(secs / 60)m" }
+        return "\(secs)s"
     }
 
     private var whereValue: String {
@@ -76,6 +124,14 @@ struct AssetSheetView: View {
 
                         fieldRow(title: "Rotation", value: rotationLabel, mono: false)
 
+                        if !retirePolicyLabel.isEmpty {
+                            fieldRow(title: "Retire policy", value: retirePolicyLabel, mono: false)
+                        }
+
+                        if item.canAutoRotate && item.targetAlgs.count > 1 {
+                            protocolPickerSection
+                        }
+
                         if !item.impact.isEmpty {
                             fieldRow(title: "What happens", value: item.impact, mono: false)
                         }
@@ -106,19 +162,26 @@ struct AssetSheetView: View {
 
                 VStack(spacing: 6) {
                     if item.canAutoRotate {
-                        let forceAll = !item.needsAction
+                        let chosen = (item.targetAlgs.count > 1 && !selectedAlg.isEmpty) ? selectedAlg : nil
+                        let forceAll = !item.needsAction || chosen != nil
+                        let ctaTitle: String = {
+                            if let c = chosen, c.caseInsensitiveCompare(item.currentAlg) != .orderedSame {
+                                return "Rotate to \(ObexTheme.formatAlg(c))"
+                            }
+                            return item.needsAction ? "Rotate key" : "Rotate anyway"
+                        }()
                         ObexCTAButton(
-                            title: item.needsAction ? "Rotate key" : "Rotate anyway",
+                            title: ctaTitle,
                             fill: item.needsAction ? ObexTheme.ink : ObexTheme.surfaceMuted,
                             foreground: item.needsAction ? ObexTheme.inkDark : ObexTheme.ink
                         ) {
                             dismiss()
-                            onRotate([item.id], false, forceAll)
+                            onRotate([item.id], false, forceAll, chosen)
                         }
 
                         Button("Test first (dry run)") {
                             dismiss()
-                            onRotate([item.id], true, forceAll)
+                            onRotate([item.id], true, forceAll, chosen)
                         }
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ObexTheme.inkDim)
@@ -148,6 +211,36 @@ struct AssetSheetView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 22)
             }
+        }
+    }
+
+    private var protocolPickerSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ObexDivider()
+            Text("Target protocol")
+                .font(.system(size: 11))
+                .foregroundStyle(ObexTheme.inkMute)
+                .padding(.top, 9)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(item.targetAlgs, id: \.self) { alg in
+                        let active = alg.caseInsensitiveCompare(selectedAlg) == .orderedSame
+                        Button {
+                            selectedAlg = alg
+                        } label: {
+                            Text(ObexTheme.formatAlg(alg))
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(active ? ObexTheme.inkDark : ObexTheme.inkDim)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 7)
+                                .background(active ? ObexTheme.ink : ObexTheme.surfaceMuted)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(ObexPressButtonStyle())
+                    }
+                }
+            }
+            .padding(.bottom, 9)
         }
     }
 
