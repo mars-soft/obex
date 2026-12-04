@@ -2,6 +2,19 @@
 
 All notable changes to Obex are documented in this file.
 
+## [v0.2.7] - 2026-12-04
+
+### Security
+- **Complete ECDSA P-256 eviction across Obex:** Upgraded node TLS certificates to CNSA 1.0 P-384, replaced hybrid `ES256+HS256` mobile auth with pure 256-bit `HS256` mutual HMAC authentication (`X-Obex-Mac` / `X-Obex-Server-Mac`) across Go, `pkg/obexcore`, Android, and iOS (breaking change: re-pair mobile devices after upgrading), replaced Ed25519 audit signing with a 256-bit `HMAC-SHA256` audit ledger key, and restricted the SSH connector away from RSA and `nistp256`.
+- **Banned `ES256` / P-256 across SDKs, helpers, and profiles:** Updated `pkg/keyring`, `@mars-soft/keyring` (`sdk/ts`), `obex helper init`, and all built-in policy profiles (`pq-hybrid-2026`, `rsa-evict-2026`, `pqc-evict-2026`, `symmetric-lockdown`) to evict ECDSA P-256 (`secp256r1` / `secp256k1` / `ES256`) while keeping PQ-hybrid TLS curves (`X25519MLKEM768`, `secp384r1mlkem1024`, `secp256r1mlkem768`) compliant.
+- **Expanded live TLS and repository crypto scanning:** Added live TLS certificate-chain scanning (leaf + intermediate CA RSA/P-256 detection) and expanded code scanning for ECDSA P-256 key generation and signing across Go, TypeScript, Python, Swift, and Kotlin.
+
+### Added
+- **Mandatory release-sync, self-scan, and deploy pipeline:** Wired `ship_body_check`, `ship_ci`, `ship_merge`, and `ship_deploy` into `.tree-guard.conf` and `scripts/ship/` to enforce mobile version/build-number parity, mandatory version bumps on shipped code changes, `obex check -profile pq-hybrid-2026 -repo .` self-scanning, and automated GitHub Release + local CLI publishing.
+
+### Changed
+- Mobile apps bumped to `0.2.7` (build `10`); synced `README.md`, `SECURITY.md`, and `skills/` to pure `HS256` mutual HMAC mobile auth and `HMAC-SHA256` audit verification.
+
 ## [v0.2.6] - 2026-12-03
 
 ### Added

@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 README="$ROOT/README.md"
+SECURITY="$ROOT/SECURITY.md"
 CHANGELOG="$ROOT/CHANGELOG.md"
 SKILL="$ROOT/skills/obex-break-glass/SKILL.md"
 MIGRATE_SKILL="$ROOT/skills/obex-migrate/SKILL.md"
@@ -96,6 +97,10 @@ if [ -n "$ANDROID_VER" ] && printf '%s\n' "$CHANGED" | grep -qE "$PRODUCT_RE"; t
   fi
 fi
 
+if [ ! -f "$SECURITY" ]; then
+  echo "[docs-sync] FAIL: missing SECURITY.md" >&2
+  fail=1
+fi
 if [ ! -f "$MIGRATE_SKILL" ]; then
   echo "[docs-sync] FAIL: missing skills/obex-migrate/SKILL.md" >&2
   fail=1
@@ -147,12 +152,20 @@ if [ -n "$STALE_VERS" ]; then
   fail=1
 fi
 
-for stale in "Incident Mode" "Phone Token Vault" "Approve & pin on phone" "Test preflight (dry run)"; do
-  if grep -Fq "$stale" "$README" "$SKILL" "$MIGRATE_SKILL"; then
-    echo "[docs-sync] FAIL: stale pre-v0.2.1 UI label found in README/SKILL: $stale" >&2
-    fail=1
-  fi
+DOC_FILES=()
+for doc_f in "$README" "$SECURITY" "$SKILL" "$MIGRATE_SKILL"; do
+  [ -f "$doc_f" ] && DOC_FILES+=("$doc_f")
 done
+
+if [ "${#DOC_FILES[@]}" -gt 0 ]; then
+  DEPRECATED_HYBRID_AUTH="ES""256+HS256"
+  for stale in "Incident Mode" "Phone Token Vault" "Approve & pin on phone" "Test preflight (dry run)" "$DEPRECATED_HYBRID_AUTH" "OBEX_REQUIRE_PQ_AUTH"; do
+    if grep -Fq "$stale" "${DOC_FILES[@]}"; then
+      echo "[docs-sync] FAIL: stale UI or deprecated auth label found in docs/skills: $stale" >&2
+      fail=1
+    fi
+  done
+fi
 
 if [ "$fail" != "0" ]; then
   exit 1
