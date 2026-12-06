@@ -5,23 +5,56 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"mime"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
 const localSessionCookieName = "obex_local_session"
+
+func isLoopbackHost(rawHost string) bool {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(rawHost), "[]"))
+	if h == "" {
+		return false
+	}
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func ValidateLoopbackListenAddr(addr string) (string, error) {
+	trimmed := strings.TrimSpace(addr)
+	host, portStr, err := net.SplitHostPort(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("obex: invalid local listen address %q: %w", addr, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 0 || port > 65535 {
+		return "", fmt.Errorf("obex: invalid local listen port in %q", addr)
+	}
+	if !isLoopbackHost(host) {
+		return "", fmt.Errorf("obex: refusing to bind plain HTTP local UI on non-loopback address %q (use 127.0.0.1:<port>, [::1]:<port>, or localhost:<port>)", addr)
+	}
+	return trimmed, nil
+}
 
 func (s *Server) SetLocalBindHost(addr string) {
 	host := strings.TrimSpace(addr)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	host = strings.Trim(host, "[]")
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if !isLoopbackHost(host) {
+		host = ""
+	}
 	s.stateMu.Lock()
-	s.localBindHost = strings.ToLower(host)
+	s.localBindHost = host
 	s.stateMu.Unlock()
 }
 
@@ -32,6 +65,7 @@ func (s *Server) EnableLocalAuth() (string, error) {
 	}
 	sessBuf := make([]byte, 32)
 	if _, err := rand.Read(sessBuf); err != nil {
+		clear(tokBuf)
 		return "", err
 	}
 	tok := base64.RawURLEncoding.EncodeToString(tokBuf)
@@ -47,11 +81,21 @@ func (s *Server) EnableLocalAuth() (string, error) {
 
 func (s *Server) isAllowedLocalHost(rawHost string) bool {
 	h := strings.TrimSpace(rawHost)
-	if h == "" {
+	if h == "" || strings.ContainsAny(h, " \t\r\n/@\\") {
 		return false
 	}
-	if splitHost, _, err := net.SplitHostPort(h); err == nil {
+	if splitHost, portStr, err := net.SplitHostPort(h); err == nil {
+		port, pErr := strconv.Atoi(portStr)
+		if pErr != nil || port < 1 || port > 65535 {
+			return false
+		}
 		h = splitHost
+	} else if strings.Contains(h, ":") {
+		trimmed := strings.Trim(h, "[]")
+		if ip := net.ParseIP(trimmed); ip == nil || ip.To4() != nil {
+			return false
+		}
+		h = trimmed
 	}
 	h = strings.ToLower(strings.Trim(h, "[]"))
 	switch h {
@@ -61,7 +105,7 @@ func (s *Server) isAllowedLocalHost(rawHost string) bool {
 	s.stateMu.RLock()
 	custom := s.localBindHost
 	s.stateMu.RUnlock()
-	return custom != "" && h == custom
+	return custom != "" && isLoopbackHost(custom) && h == custom
 }
 
 func (s *Server) checkLocalAuth(r *http.Request) bool {
@@ -70,7 +114,7 @@ func (s *Server) checkLocalAuth(r *http.Request) bool {
 	wantSess := s.localSession
 	s.stateMu.RUnlock()
 	if wantTok == "" {
-		return true
+		return false
 	}
 	if hdrTok := strings.TrimSpace(r.Header.Get("X-Obex-Local-Token")); hdrTok != "" {
 		if subtle.ConstantTimeCompare([]byte(hdrTok), []byte(wantTok)) == 1 {
@@ -91,17 +135,26 @@ func (s *Server) checkLocalAuth(r *http.Request) bool {
 	return false
 }
 
+func setLocalSecurityHeaders(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+}
+
 func (s *Server) wrapLocalHandler(inner http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		setLocalSecurityHeaders(w)
 		if !s.isAllowedLocalHost(r.Host) {
 			writeErr(w, http.StatusForbidden, "non-loopback Host header blocked")
 			return
 		}
-		if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
-			if strings.HasPrefix(r.URL.Path, "/api/") {
-				writeErr(w, http.StatusForbidden, "cross-site request blocked")
-				return
-			}
+		sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+		isCrossSite := sfs != "" && sfs != "same-origin" && sfs != "none"
+		if isCrossSite && (strings.HasPrefix(r.URL.Path, "/api/") || (r.URL.Path == "/" && r.URL.Query().Has("token"))) {
+			writeErr(w, http.StatusForbidden, "cross-site request blocked")
+			return
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/" {
 			if qTok := strings.TrimSpace(r.URL.Query().Get("token")); qTok != "" {
@@ -109,7 +162,7 @@ func (s *Server) wrapLocalHandler(inner http.Handler) http.Handler {
 				wantTok := s.localToken
 				wantSess := s.localSession
 				s.stateMu.RUnlock()
-				if wantTok != "" && subtle.ConstantTimeCompare([]byte(qTok), []byte(wantTok)) == 1 {
+				if wantTok != "" && wantSess != "" && subtle.ConstantTimeCompare([]byte(qTok), []byte(wantTok)) == 1 {
 					http.SetCookie(w, &http.Cookie{
 						Name:     localSessionCookieName,
 						Value:    wantSess,

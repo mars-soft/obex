@@ -2,6 +2,16 @@
 
 All notable changes to Obex are documented in this file.
 
+## [v0.2.10] - 2026-12-06
+
+### Security
+- **Plain HTTP local UI disabled by default (`obex serve`):** Changed `-local` default to `off` so `obex serve` only opens the pinned post-quantum TLS 1.3 (`X25519MLKEM768`) listener unless `-local 127.0.0.1:8787` is explicitly passed.
+- **Strict loopback binding, fail-closed auth, & memory-only UI token:** Refused non-loopback `-local` listen addresses and non-loopback bind hosts, removed on-disk `local-ui.token` persistence (cleaning up stale files on startup), made `checkLocalAuth` fail closed when local auth is not initialized, blocked cross-site `/?token=` bootstrap probes, and added `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Content-Security-Policy` headers on opt-in local UI responses.
+- **Headless mobile pairing (`obex serve -pair` & `obex pair`):** Added `-pair` to `obex serve` for in-memory startup pairing URIs and backed standalone `obex pair` with short-lived, single-use, `flock` + `O_NOFOLLOW` `0600` tickets that are deleted immediately once consumed or expired, enabling phone pairing without starting a plain HTTP server.
+
+### Changed
+- Mobile apps bumped to `0.2.10` (build `13`).
+
 ## [v0.2.9] - 2026-12-06
 
 ### Security

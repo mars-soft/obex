@@ -40,6 +40,10 @@ func TestHandleScanConfinedToSandboxRepos(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := NewServer(store, auth, connectors.NewDefaultRegistry(), "127.0.0.1:9443", strings.Repeat("a", 64))
+	tok, err := srv.EnableLocalAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv.SetSandboxRepos([]string{sandboxRepo})
 
 	for _, payload := range []string{
@@ -48,6 +52,7 @@ func TestHandleScanConfinedToSandboxRepos(t *testing.T) {
 	} {
 		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/scan", bytes.NewBufferString(payload))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Obex-Local-Token", tok)
 		rec := httptest.NewRecorder()
 		srv.LocalHandler().ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -79,6 +84,7 @@ func TestHandleScanConfinedToSandboxRepos(t *testing.T) {
 	}})
 	swapOutside := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/swap", bytes.NewBufferString(`{"profile":"pq-hybrid-2026","assetIds":["outside-kr"]}`))
 	swapOutside.Header.Set("Content-Type", "application/json")
+	swapOutside.Header.Set("X-Obex-Local-Token", tok)
 	swapRec := httptest.NewRecorder()
 	srv.LocalHandler().ServeHTTP(swapRec, swapOutside)
 	if swapRec.Code != http.StatusNotFound {

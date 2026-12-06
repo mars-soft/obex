@@ -312,7 +312,7 @@ func cmdPair(stateDir string, args []string) error {
 	if err != nil {
 		return err
 	}
-	uri, _, err := auth.CreatePairingURI(*hostAddr, pinned.SPKIPinHex, 5*time.Minute)
+	uri, _, err := auth.CreateCLIPairingURI(*hostAddr, pinned.SPKIPinHex, 5*time.Minute)
 	if err != nil {
 		return err
 	}
@@ -322,11 +322,14 @@ func cmdPair(stateDir string, args []string) error {
 
 func cmdServe(stateDir string, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	localAddr := fs.String("local", "127.0.0.1:8787", "local web UI listen address")
+	localAddr := fs.String("local", "off", "opt-in loopback web UI listen address (e.g. 127.0.0.1:8787; disabled by default)")
 	remoteAddr := fs.String("remote", "127.0.0.1:9443", "direct tailnet PQ-TLS listen address")
 	advertise := fs.String("advertise", "", "tailnet host:port embedded in pairing URIs")
+	pairOnStart := fs.Bool("pair", false, "print a 5-minute single-use mobile pairing URI on startup")
 	sandboxRepos := fs.String("sandbox-repos", os.Getenv("OBEX_SANDBOX_REPOS"), "comma-separated repo dirs; confines /api/v1/scan strictly to these repos (disables host/broker discovery)")
 	_ = fs.Parse(args)
+
+	_ = os.Remove(filepath.Join(stateDir, "local-ui.token"))
 
 	store, err := inventory.Open(stateDir)
 	if err != nil {
@@ -356,34 +359,56 @@ func cmdServe(stateDir string, args []string) error {
 
 	errCh := make(chan error, 2)
 	var localHTTP *http.Server
-	var localTokenPath string
+	var localLn net.Listener
+	var localTok string
 	if !localDisabled {
-		srv.SetLocalBindHost(localFlag)
-		localTok, err := srv.EnableLocalAuth()
+		validAddr, err := remote.ValidateLoopbackListenAddr(localFlag)
 		if err != nil {
 			return err
 		}
-		localTokenPath = filepath.Join(stateDir, "local-ui.token")
-		_ = os.WriteFile(localTokenPath, []byte(localTok+"\n"), 0o600)
-		_ = os.Chmod(localTokenPath, 0o600)
+		localFlag = validAddr
+		srv.SetLocalBindHost(localFlag)
+		localTok, err = srv.EnableLocalAuth()
+		if err != nil {
+			return err
+		}
+		localLn, err = net.Listen("tcp", localFlag)
+		if err != nil {
+			return err
+		}
 		localHTTP = &http.Server{Addr: localFlag, Handler: srv.LocalHandler(), ReadHeaderTimeout: 10 * time.Second}
+	}
+
+	remoteHTTP := &http.Server{Addr: *remoteAddr, Handler: srv.RemoteHandler(), TLSConfig: pinned.Config, ReadHeaderTimeout: 10 * time.Second}
+	ln, err := tls.Listen("tcp", *remoteAddr, pinned.Config)
+	if err != nil {
+		if localLn != nil {
+			_ = localLn.Close()
+		}
+		return err
+	}
+
+	if localHTTP != nil {
 		go func() {
-			fmt.Printf("obex local UI:   http://%s/?token=%s\n", localFlag, localTok)
-			if err := localHTTP.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			fmt.Printf("obex local UI:   http://%s/?token=%s\n", localLn.Addr().String(), localTok)
+			if err := localHTTP.Serve(localLn); err != nil && err != http.ErrServerClosed {
 				errCh <- err
 			}
 		}()
 	} else {
-		fmt.Println("obex local UI:   disabled (-local off)")
+		fmt.Println("obex local UI:   disabled (pass -local 127.0.0.1:8787 to opt in)")
 	}
-	remoteHTTP := &http.Server{Addr: *remoteAddr, Handler: srv.RemoteHandler(), TLSConfig: pinned.Config, ReadHeaderTimeout: 10 * time.Second}
 
-	ln, err := tls.Listen("tcp", *remoteAddr, pinned.Config)
-	if err != nil {
-		if localTokenPath != "" {
-			_ = os.Remove(localTokenPath)
+	if *pairOnStart {
+		uri, _, err := auth.CreatePairingURI(adv, pinned.SPKIPinHex, 5*time.Minute)
+		if err != nil {
+			if localLn != nil {
+				_ = localLn.Close()
+			}
+			_ = ln.Close()
+			return err
 		}
-		return err
+		fmt.Printf("obex pair URI:   %s (valid 5m)\n", uri)
 	}
 
 	go func() {
@@ -397,16 +422,14 @@ func cmdServe(stateDir string, args []string) error {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	select {
 	case err := <-errCh:
-		if localTokenPath != "" {
-			_ = os.Remove(localTokenPath)
-		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = remote.ShutdownServer(ctx, localHTTP)
+		_ = remote.ShutdownServer(ctx, remoteHTTP)
 		return err
 	case <-sigCh:
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if localTokenPath != "" {
-			_ = os.Remove(localTokenPath)
-		}
 		_ = remote.ShutdownServer(ctx, localHTTP)
 		_ = remote.ShutdownServer(ctx, remoteHTTP)
 		return nil

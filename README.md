@@ -39,14 +39,14 @@ Everyone is worried about RSA and public-key encryption getting cracked — by q
 
 ## Download & Install
 
-Direct downloads for the latest release (**v0.2.9** — see [CHANGELOG.md](CHANGELOG.md) and [All Releases](https://github.com/mars-soft/obex/releases/latest), verify with [`SHA256SUMS`](https://github.com/mars-soft/obex/releases/download/v0.2.9/SHA256SUMS)):
+Direct downloads for the latest release (**v0.2.10** — see [CHANGELOG.md](CHANGELOG.md) and [All Releases](https://github.com/mars-soft/obex/releases/latest), verify with [`SHA256SUMS`](https://github.com/mars-soft/obex/releases/download/v0.2.10/SHA256SUMS)):
 
 | Platform | Direct Download | How to install |
 | --- | --- | --- |
-| **Android (9+)** | [`obex_v0.2.9_android.apk`](https://github.com/mars-soft/obex/releases/download/v0.2.9/obex_v0.2.9_android.apk) *(signed release)* | Download on your phone and tap to install — or track `https://github.com/mars-soft/obex` in [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates. |
-| **iOS (17+)** | [`obex_v0.2.9_ios_unsigned.ipa`](https://github.com/mars-soft/obex/releases/download/v0.2.9/obex_v0.2.9_ios_unsigned.ipa) *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
-| **Linux CLI** | [`linux_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.9/obex_v0.2.9_linux_amd64.tar.gz) · [`linux_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.9/obex_v0.2.9_linux_arm64.tar.gz) | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
-| **macOS CLI** | [`darwin_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.9/obex_v0.2.9_darwin_arm64.tar.gz) *(Apple Silicon)* · [`darwin_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.9/obex_v0.2.9_darwin_amd64.tar.gz) *(Intel)* | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
+| **Android (9+)** | [`obex_v0.2.10_android.apk`](https://github.com/mars-soft/obex/releases/download/v0.2.10/obex_v0.2.10_android.apk) *(signed release)* | Download on your phone and tap to install — or track `https://github.com/mars-soft/obex` in [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates. |
+| **iOS (17+)** | [`obex_v0.2.10_ios_unsigned.ipa`](https://github.com/mars-soft/obex/releases/download/v0.2.10/obex_v0.2.10_ios_unsigned.ipa) *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
+| **Linux CLI** | [`linux_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.10/obex_v0.2.10_linux_amd64.tar.gz) · [`linux_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.10/obex_v0.2.10_linux_arm64.tar.gz) | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
+| **macOS CLI** | [`darwin_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.10/obex_v0.2.10_darwin_arm64.tar.gz) *(Apple Silicon)* · [`darwin_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.10/obex_v0.2.10_darwin_amd64.tar.gz) *(Intel)* | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
 
 ---
 
@@ -188,11 +188,11 @@ Both mobile apps share one Go 1.26 security core (`pkg/obexcore`, compiled via `
 # Scan your real machine & repos
 obex discover
 
-# Start tokenized local web UI + pinned TLS 1.3 remote listener (pass -local off on headless servers)
-obex serve -local 127.0.0.1:8787 -remote <tailnet-or-lan-ip>:9443
+# Start the pinned TLS 1.3 remote listener and print a 5-minute pairing link (local plain HTTP UI is disabled by default; pass -local 127.0.0.1:8787 to opt in)
+obex serve -remote <tailnet-or-lan-ip>:9443 -pair
 
-# Print a pairing link / QR (obex://pair?...) and open it on Obex Mobile
-obex pair
+# Or print another 5-minute pairing link later while obex serve is running:
+obex pair -host <tailnet-or-lan-ip>:9443
 ```
 
 Opening an `obex://pair?...` link on an already-paired phone always displays a **Replace paired node?** confirmation sheet showing both the current and incoming host + pinned SPKI fingerprints before replacing anything.
