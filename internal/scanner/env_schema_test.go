@@ -67,11 +67,12 @@ export const schema = z.object({
 	}
 
 	// C3: symlinked .env, hardcoded inline secret literals, unquoted YAML secrets, and URL credentials must never leak
+	pemBlock := "-----" + "BEGIN " + "PRIVATE KEY-----\ntest-pem-body-line-should-be-redacted\nBILLING_TOKEN_ENCRYPTION_SECRET_MARKER\n-----" + "END " + "PRIVATE KEY-----"
 	_ = os.Symlink(filepath.Join(repo, ".env"), filepath.Join(repo, "src", "env_link.ts"))
-	_ = os.WriteFile(filepath.Join(repo, "src", "settings.py"), []byte("BILLING_TOKEN_ENCRYPTION_SECRET = \"hardcoded-prod-secret-value-123456\"\nDATABASE_URL = \"postgres://admin:supersecretpass99@db.internal:5432/app\"\nAPI_TOKEN: unquotedSuperSecretValue98765\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(repo, "src", "settings.py"), []byte("KEY_PEM = '''"+pemBlock+"'''\nBILLING_TOKEN_ENCRYPTION_SECRET = \"hardcoded-prod-secret-value-123456\"\nDATABASE_URL = \"postgres://admin:supersecretpass99@db.internal:5432/app\"\nAPI_TOKEN: unquotedSuperSecretValue98765\n"), 0o600)
 	c3Snippets := CollectEnvContext(repo, "BILLING_TOKEN_ENCRYPTION_SECRET")
 	for _, s := range c3Snippets {
-		for _, leaked := range []string{"super-secret-value-never-read", "hardcoded-prod-secret-value-123456", "supersecretpass99", "unquotedSuperSecretValue98765"} {
+		for _, leaked := range []string{"super-secret-value-never-read", "hardcoded-prod-secret-value-123456", "supersecretpass99", "unquotedSuperSecretValue98765", "test-pem-body-line-should-be-redacted"} {
 			if strings.Contains(s.Lines, leaked) {
 				t.Fatalf("secret %q leaked via CollectEnvContext: %+v", leaked, s)
 			}

@@ -273,15 +273,10 @@ var (
 
 func mobileHTTPClient(timeout time.Duration) *http.Client {
 	mobileTransportOnce.Do(func() {
-		sharedMobileTransport = &http.Transport{
-			MaxIdleConns:        16,
-			MaxIdleConnsPerHost: 4,
-			IdleConnTimeout:     30 * time.Second,
-			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS12,
-				RootCAs:    platformRootCAs(),
-			},
-		}
+		sharedMobileTransport = playbook.NewSafeHTTPTransport(&tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    platformRootCAs(),
+		})
 	})
 	return &http.Client{
 		Timeout:   timeout,

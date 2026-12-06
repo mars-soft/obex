@@ -351,21 +351,41 @@ func cmdServe(stateDir string, args []string) error {
 		srv.SetSandboxRepos(sb)
 		fmt.Printf("obex sandbox:    %s (host & broker discovery disabled)\n", strings.Join(sb, ", "))
 	}
-	localHTTP := &http.Server{Addr: *localAddr, Handler: srv.LocalHandler(), ReadHeaderTimeout: 10 * time.Second}
+	localFlag := strings.TrimSpace(*localAddr)
+	localDisabled := localFlag == "" || strings.EqualFold(localFlag, "off") || strings.EqualFold(localFlag, "none")
+
+	errCh := make(chan error, 2)
+	var localHTTP *http.Server
+	var localTokenPath string
+	if !localDisabled {
+		srv.SetLocalBindHost(localFlag)
+		localTok, err := srv.EnableLocalAuth()
+		if err != nil {
+			return err
+		}
+		localTokenPath = filepath.Join(stateDir, "local-ui.token")
+		_ = os.WriteFile(localTokenPath, []byte(localTok+"\n"), 0o600)
+		_ = os.Chmod(localTokenPath, 0o600)
+		localHTTP = &http.Server{Addr: localFlag, Handler: srv.LocalHandler(), ReadHeaderTimeout: 10 * time.Second}
+		go func() {
+			fmt.Printf("obex local UI:   http://%s/?token=%s\n", localFlag, localTok)
+			if err := localHTTP.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				errCh <- err
+			}
+		}()
+	} else {
+		fmt.Println("obex local UI:   disabled (-local off)")
+	}
 	remoteHTTP := &http.Server{Addr: *remoteAddr, Handler: srv.RemoteHandler(), TLSConfig: pinned.Config, ReadHeaderTimeout: 10 * time.Second}
 
 	ln, err := tls.Listen("tcp", *remoteAddr, pinned.Config)
 	if err != nil {
+		if localTokenPath != "" {
+			_ = os.Remove(localTokenPath)
+		}
 		return err
 	}
 
-	errCh := make(chan error, 2)
-	go func() {
-		fmt.Printf("obex local UI:   http://%s\n", *localAddr)
-		if err := localHTTP.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			errCh <- err
-		}
-	}()
 	go func() {
 		fmt.Printf("obex direct TLS: https://%s (TLS 1.3 X25519MLKEM768, pin=sha256:%s)\n", *remoteAddr, pinned.SPKIPinHex)
 		if err := remoteHTTP.Serve(ln); err != nil && err != http.ErrServerClosed {
@@ -377,10 +397,16 @@ func cmdServe(stateDir string, args []string) error {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	select {
 	case err := <-errCh:
+		if localTokenPath != "" {
+			_ = os.Remove(localTokenPath)
+		}
 		return err
 	case <-sigCh:
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if localTokenPath != "" {
+			_ = os.Remove(localTokenPath)
+		}
 		_ = remote.ShutdownServer(ctx, localHTTP)
 		_ = remote.ShutdownServer(ctx, remoteHTTP)
 		return nil

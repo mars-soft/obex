@@ -357,22 +357,46 @@ func ValidateProviderURL(providerID, rawURL string, customAllowedHosts []string)
 		return errors.New("URL must not embed userinfo credentials")
 	}
 	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return fmt.Errorf("loopback host %q is not allowed", host)
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if !spec.AllowCustomHost {
+			return fmt.Errorf("IP host %q not allowed for provider %q", host, providerID)
+		}
+		if IsBlockedOutboundIP(ip, true) {
+			return fmt.Errorf("restricted IP host %q not allowed for provider %q", host, providerID)
+		}
+	}
 	allowed := append([]string(nil), spec.AllowedHosts...)
+	var exactCustomHosts []string
 	if spec.AllowCustomHost {
-		allowed = append(allowed, customAllowedHosts...)
+		for _, ch := range customAllowedHosts {
+			trimmed := strings.ToLower(strings.TrimSpace(ch))
+			if trimmed == "" {
+				continue
+			}
+			if !IsSafeCustomHost(trimmed) {
+				return fmt.Errorf("unsafe customAllowedHost %q (wildcards, loopback, and metadata IPs are forbidden)", ch)
+			}
+			exactCustomHosts = append(exactCustomHosts, trimmed)
+		}
 	}
-	if len(allowed) == 0 {
+	if len(allowed) == 0 && len(exactCustomHosts) == 0 {
 		return fmt.Errorf("provider %q has no allowed HTTPS hosts configured", providerID)
-	}
-	if ip := net.ParseIP(host); ip != nil && !spec.AllowCustomHost {
-		return fmt.Errorf("IP host %q not allowed for provider %q", host, providerID)
 	}
 	for _, pat := range allowed {
 		if hostMatchesPattern(host, strings.ToLower(strings.TrimSpace(pat))) {
 			return nil
 		}
 	}
-	return fmt.Errorf("host %q is not in allowlist for provider %q (%s)", host, providerID, strings.Join(allowed, ", "))
+	for _, exact := range exactCustomHosts {
+		if host == exact {
+			return nil
+		}
+	}
+	all := append(allowed, exactCustomHosts...)
+	return fmt.Errorf("host %q is not in allowlist for provider %q (%s)", host, providerID, strings.Join(all, ", "))
 }
 
 func hostMatchesPattern(host, pattern string) bool {

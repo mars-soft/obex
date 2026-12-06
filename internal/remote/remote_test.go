@@ -90,7 +90,7 @@ func TestDirectPQTLSNoncePipelineAndSSEReplay(t *testing.T) {
 	unsignedResp.Body.Close()
 
 	selBody := []byte(`{"profile":"rsa-evict-2026"}`)
-	mac := ComputeCommandMAC(macKey, "profile_select", pipelinedNonce, selBody)
+	mac := ComputeCommandMAC(macKey, http.MethodPost, "/api/v1/profile/select", "profile_select", pipelinedNonce, selBody)
 	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/v1/profile/select", bytes.NewReader(selBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Obex-Device", "phone-1")
@@ -122,7 +122,7 @@ func TestDirectPQTLSNoncePipelineAndSSEReplay(t *testing.T) {
 	beforeSeq := srv.hub.CurrentSeq()
 	srv.hub.Publish("swap_phase", map[string]string{"phase": "stage", "assetName": "demo-key"})
 
-	streamMac := ComputeCommandMAC(macKey, "stream", nextNonce, nil)
+	streamMac := ComputeCommandMAC(macKey, http.MethodGet, "/api/v1/stream", "stream", nextNonce, nil)
 	streamReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/v1/stream", nil)
 	streamReq.Header.Set("X-Obex-Device", "phone-1")
 	streamReq.Header.Set("X-Obex-Nonce", nextNonce)
@@ -430,9 +430,23 @@ func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
 		t.Fatal("expected tampered nextNonce to change pairing ack MAC")
 	}
 
-	devResp, err := client.Get(baseURL + "/api/v1/devices")
+	unauthDevResp, err := client.Get(baseURL + "/api/v1/devices")
+	if err != nil || unauthDevResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected unauthenticated GET /api/v1/devices 401, got status=%v err=%v", unauthDevResp.StatusCode, err)
+	}
+	unauthDevResp.Body.Close()
+
+	devNonce, _, err := auth.IssueChallenge()
+	if err != nil {
+		t.Fatal(err)
+	}
+	devReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/v1/devices", nil)
+	devReq.Header.Set("X-Obex-Device", "hs-phone-1")
+	devReq.Header.Set("X-Obex-Nonce", devNonce)
+	devReq.Header.Set("X-Obex-Mac", ComputeCommandMAC(macKey, http.MethodGet, "/api/v1/devices", "devices", devNonce, nil))
+	devResp, err := client.Do(devReq)
 	if err != nil || devResp.StatusCode != http.StatusOK {
-		t.Fatalf("devices list failed: %v", err)
+		t.Fatalf("devices list failed: status=%v err=%v", devResp.StatusCode, err)
 	}
 	devRespBody, _ := io.ReadAll(devResp.Body)
 	devResp.Body.Close()
@@ -474,7 +488,7 @@ func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
 	okReq.Header.Set("Content-Type", "application/json")
 	okReq.Header.Set("X-Obex-Device", "hs-phone-1")
 	okReq.Header.Set("X-Obex-Nonce", nonce2)
-	okReq.Header.Set("X-Obex-Mac", ComputeCommandMAC(macKey, "profile_select", nonce2, selBody))
+	okReq.Header.Set("X-Obex-Mac", ComputeCommandMAC(macKey, http.MethodPost, "/api/v1/profile/select", "profile_select", nonce2, selBody))
 	okResp, err := client.Do(okReq)
 	if err != nil || okResp.StatusCode != http.StatusOK {
 		t.Fatalf("HS256 command failed: status=%v err=%v", okResp.StatusCode, err)
@@ -502,7 +516,7 @@ func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
 	streamReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/v1/stream", nil)
 	streamReq.Header.Set("X-Obex-Device", "hs-phone-1")
 	streamReq.Header.Set("X-Obex-Nonce", nonceStream)
-	streamReq.Header.Set("X-Obex-Mac", ComputeCommandMAC(macKey, "stream", nonceStream, nil))
+	streamReq.Header.Set("X-Obex-Mac", ComputeCommandMAC(macKey, http.MethodGet, "/api/v1/stream", "stream", nonceStream, nil))
 	streamResp, err := client.Do(streamReq)
 	if err != nil || streamResp.StatusCode != http.StatusOK {
 		t.Fatalf("HS256 stream failed: status=%v err=%v", streamResp.StatusCode, err)
@@ -517,12 +531,26 @@ func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
 	}
 	streamResp.Body.Close()
 
-	if ComputeCommandMAC(macKey, "stream", nonceStream, nil) == wantStreamMac {
+	if ComputeCommandMAC(macKey, http.MethodGet, "/api/v1/stream", "stream", nonceStream, nil) == wantStreamMac {
 		t.Fatal("stream ack MAC must not collide with client command MAC")
 	}
-	if ComputeCommandMAC(macKey, "s2c-stream", nonceStream, nil) == wantStreamMac {
+	if ComputeCommandMAC(macKey, http.MethodGet, "/api/v1/stream", "s2c-stream", nonceStream, nil) == wantStreamMac {
 		t.Fatal("domain separation must prevent s2c-stream reflection into client command MAC")
 	}
+
+	pathSwapNonce, _, err := auth.IssueChallenge()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pathSwapReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/v1/jobs/job-victim/cancel", nil)
+	pathSwapReq.Header.Set("X-Obex-Device", "hs-phone-1")
+	pathSwapReq.Header.Set("X-Obex-Nonce", pathSwapNonce)
+	pathSwapReq.Header.Set("X-Obex-Mac", ComputeCommandMAC(macKey, http.MethodPost, "/api/v1/jobs/job-other/cancel", "job_cancel", pathSwapNonce, nil))
+	pathSwapResp, err := client.Do(pathSwapReq)
+	if err != nil || pathSwapResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected path-swapped MAC 401, got status=%v err=%v", pathSwapResp.StatusCode, err)
+	}
+	pathSwapResp.Body.Close()
 
 	stNonce, _, err := auth.IssueChallenge()
 	if err != nil {
@@ -531,7 +559,7 @@ func TestPQOnlyTLSAndMutualHMACDeviceAuth(t *testing.T) {
 	stReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/v1/state", nil)
 	stReq.Header.Set("X-Obex-Device", "hs-phone-1")
 	stReq.Header.Set("X-Obex-Nonce", stNonce)
-	stReq.Header.Set("X-Obex-Mac", ComputeCommandMAC(macKey, "state", stNonce, nil))
+	stReq.Header.Set("X-Obex-Mac", ComputeCommandMAC(macKey, http.MethodGet, "/api/v1/state", "state", stNonce, nil))
 	stResp, err := client.Do(stReq)
 	if err != nil || stResp.StatusCode != http.StatusOK {
 		t.Fatalf("HS256 state failed: status=%v err=%v", stResp.StatusCode, err)
@@ -644,7 +672,7 @@ func TestPairingProofHygieneChallengePruningAndVectors(t *testing.T) {
 	if got := ComputePairingAckMAC(vecKey, "dev-1", vecNext, vecEkm); got != "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM" {
 		t.Fatalf("vec s2cPair mismatch: %s", got)
 	}
-	if got := ComputeCommandMAC(vecKey, "profile_select", vecNonce, []byte(`{"profile":"pqc-evict-2026"}`)); got != "GDCqrl6FiG9jXZ6fUzvnku1L51RIngSPzm7WpajWEvw" {
+	if got := ComputeCommandMAC(vecKey, http.MethodPost, "/api/v1/profile/select", "profile_select", vecNonce, []byte(`{"profile":"pqc-evict-2026"}`)); got != "GvivKKf951qW79EipgJ8mSGTQ6ujqWIzevPG9ue--Ws" {
 		t.Fatalf("vec c2sReq mismatch: %s", got)
 	}
 	if got := SignServerResponse(vecDev, 200, "profile_select", vecNonce, vecNext, []byte(`{"ok":true}`), vecEkm); got != "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0" {
@@ -652,5 +680,90 @@ func TestPairingProofHygieneChallengePruningAndVectors(t *testing.T) {
 	}
 	if got := SignStreamAck(vecDev, vecNonce, vecEkm); got != "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU" {
 		t.Fatalf("vec s2cStream mismatch: %s", got)
+	}
+}
+
+func TestLocalDNSRebindingTokenAuthBuiltinProfileAndUnauthChallengeIsolation(t *testing.T) {
+	dir := t.TempDir()
+	store, err := inventory.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := OpenDeviceAuth(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(store, auth, connectors.NewDefaultRegistry(), "127.0.0.1:9443", "deadbeef")
+	tok, err := srv.EnableLocalAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.LocalHandler())
+	defer ts.Close()
+
+	rebindReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/state", nil)
+	rebindReq.Host = "evil.rebind.example:8787"
+	rebindReq.Header.Set("X-Obex-Local-Token", tok)
+	rebindResp, err := http.DefaultClient.Do(rebindReq)
+	if err != nil || rebindResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected DNS rebinding Host to get 403, got status=%v err=%v", rebindResp.StatusCode, err)
+	}
+	rebindResp.Body.Close()
+
+	noTokResp, err := http.Get(ts.URL + "/api/v1/state")
+	if err != nil || noTokResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected unauthenticated local /api/v1/state to get 401, got status=%v err=%v", noTokResp.StatusCode, err)
+	}
+	noTokResp.Body.Close()
+
+	hdrReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/state", nil)
+	hdrReq.Header.Set("X-Obex-Local-Token", tok)
+	hdrResp, err := http.DefaultClient.Do(hdrReq)
+	if err != nil || hdrResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected X-Obex-Local-Token request to get 200, got status=%v err=%v", hdrResp.StatusCode, err)
+	}
+	hdrResp.Body.Close()
+
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	bootResp, err := noRedirect.Get(ts.URL + "/?token=" + url.QueryEscape(tok))
+	if err != nil || bootResp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("expected /?token=... to 303 redirect and set session cookie, got status=%v err=%v", bootResp.StatusCode, err)
+	}
+	cookies := bootResp.Cookies()
+	bootResp.Body.Close()
+	if len(cookies) == 0 {
+		t.Fatal("expected local session cookie on /?token=...")
+	}
+	cookieReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/state", nil)
+	cookieReq.AddCookie(cookies[0])
+	cookieResp, err := http.DefaultClient.Do(cookieReq)
+	if err != nil || cookieResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected cookie-authenticated local request to get 200, got status=%v err=%v", cookieResp.StatusCode, err)
+	}
+	cookieResp.Body.Close()
+
+	customPolicyPath := filepath.Join(dir, "custom-prof.json")
+	_ = os.WriteFile(customPolicyPath, []byte(`{"name":"custom","version":1}`), 0o600)
+	profReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/profile/select", bytes.NewBufferString(`{"profile":"`+filepath.ToSlash(customPolicyPath)+`"}`))
+	profReq.Header.Set("Content-Type", "application/json")
+	profReq.Header.Set("X-Obex-Local-Token", tok)
+	profResp, err := http.DefaultClient.Do(profReq)
+	if err != nil || profResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected file-path profile over HTTP to be rejected with 400, got status=%v err=%v", profResp.StatusCode, err)
+	}
+	profResp.Body.Close()
+
+	pipelinedNonce, _, err := auth.IssueChallenge()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxActiveChallenges+50; i++ {
+		_, _, _ = auth.IssueUnauthenticatedChallenge()
+	}
+	auth.mu.Lock()
+	_, kept := auth.challenges[pipelinedNonce]
+	auth.mu.Unlock()
+	if !kept {
+		t.Fatal("expected authenticated pipelined nonce to survive unauthenticated challenge flood")
 	}
 }

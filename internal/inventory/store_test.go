@@ -3,6 +3,7 @@ package inventory
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -121,5 +122,81 @@ func TestOpenArchivesLegacyEd25519LedgerAndPreservesTamperDetection(t *testing.T
 	}
 	if err := sTamper.VerifyAuditChain(); err == nil {
 		t.Fatalf("expected deleted ledger-hmac.key without legacy key to fail verification instead of wiping audit.jsonl")
+	}
+}
+
+func TestAuditChainDetectsTailTruncationAndFileDeletion(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.VerifyAuditChain(); err != nil {
+		t.Fatalf("empty audit chain should verify: %v", err)
+	}
+	for _, act := range []string{"scan", "swap", "retire"} {
+		if _, err := store.AppendAudit(AuditEntry{Actor: "cli", Action: act, Status: "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.VerifyAuditChain(); err != nil {
+		t.Fatalf("3-entry audit chain should verify: %v", err)
+	}
+
+	auditPath := filepath.Join(dir, "audit.jsonl")
+	raw, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 lines, got %d", len(lines))
+	}
+	if err := os.WriteFile(auditPath, []byte(strings.Join(lines[:2], "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.VerifyAuditChain(); err == nil {
+		t.Fatal("expected tail-truncated audit.jsonl to fail VerifyAuditChain")
+	}
+
+	if err := os.WriteFile(auditPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.VerifyAuditChain(); err != nil {
+		t.Fatalf("restored audit chain should verify: %v", err)
+	}
+
+	if err := os.Remove(auditPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.VerifyAuditChain(); err == nil {
+		t.Fatal("expected deleted audit.jsonl to fail VerifyAuditChain when head checkpoint exists")
+	}
+
+	if err := os.WriteFile(auditPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	headPath := filepath.Join(dir, "ledger-head.json")
+	headRaw, err := os.ReadFile(headPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(headPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.VerifyAuditChain(); err == nil {
+		t.Fatal("expected deleted ledger-head.json to fail VerifyAuditChain")
+	}
+	if err := os.WriteFile(headPath, headRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendAudit(AuditEntry{Actor: "cli", Action: "post-crash", Status: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(headPath, headRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.VerifyAuditChain(); err != nil {
+		t.Fatalf("expected crash-lagging head checkpoint with valid trailing HMAC entry to recover cleanly: %v", err)
 	}
 }

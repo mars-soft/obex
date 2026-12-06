@@ -37,10 +37,10 @@ func TestCredential(ctx context.Context, providerID string, cred Credential, cli
 		}
 		if !defaultAllowed {
 			customHost := strings.TrimSpace(cred.CustomHosts[0])
-			if customHost == "" {
-				return "", errors.New("custom host is empty")
+			if !IsSafeCustomHost(customHost) {
+				return "", fmt.Errorf("unsafe custom host %q", customHost)
 			}
-			u.Host = customHost
+			u.Host = strings.ToLower(customHost)
 			targetURL = u.String()
 		}
 	}
@@ -58,7 +58,8 @@ func TestCredential(ctx context.Context, providerID string, cred Credential, cli
 	if method == "" {
 		method = http.MethodGet
 	}
-	req, err := http.NewRequestWithContext(ctx, method, targetURL, nil)
+	reqCtx := WithAllowPrivateHost(ctx, spec.AllowCustomHost && IsCustomHostTarget(targetURL, cred.CustomHosts))
+	req, err := http.NewRequestWithContext(reqCtx, method, targetURL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -79,7 +80,8 @@ func TestCredential(ctx context.Context, providerID string, cred Credential, cli
 
 	if client == nil {
 		client = &http.Client{
-			Timeout: 15 * time.Second,
+			Timeout:   15 * time.Second,
+			Transport: NewSafeHTTPTransport(nil),
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

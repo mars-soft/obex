@@ -40,14 +40,14 @@ func ComputePairingAckMAC(macKey []byte, deviceID, nextNonce, tlsEkmHex string) 
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func CanonicalMACPayload(action, nonce string, body []byte) []byte {
+func CanonicalMACPayload(method, path, action, nonce string, body []byte) []byte {
 	sum := sha256.Sum256(body)
-	return []byte("c2s-req:" + action + ":" + nonce + ":" + hex.EncodeToString(sum[:]))
+	return []byte("c2s-req:" + method + ":" + path + ":" + action + ":" + nonce + ":" + hex.EncodeToString(sum[:]))
 }
 
-func ComputeCommandMAC(macKey []byte, action, nonce string, body []byte) string {
+func ComputeCommandMAC(macKey []byte, method, path, action, nonce string, body []byte) string {
 	mac := hmac.New(sha256.New, macKey)
-	mac.Write(CanonicalMACPayload(action, nonce, body))
+	mac.Write(CanonicalMACPayload(method, path, action, nonce, body))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 

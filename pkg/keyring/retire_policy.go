@@ -17,6 +17,49 @@ const (
 	MaxGraceSeconds            int64 = 365 * 24 * 3600
 )
 
+var (
+	ErrKeyRetired   = errors.New("obex: key has retired")
+	ErrInvalidKeyID = errors.New("obex: invalid key id")
+)
+
+func validateKeyID(kid string) error {
+	if kid == "" || len(kid) > 128 {
+		return ErrInvalidKeyID
+	}
+	for _, r := range kid {
+		if r == ':' || r <= 0x20 || r == 0x7f {
+			return fmt.Errorf("%w: %q", ErrInvalidKeyID, kid)
+		}
+	}
+	return nil
+}
+
+func validateRetireAfter(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if _, err := time.Parse(time.RFC3339, trimmed); err != nil {
+		return fmt.Errorf("obex: invalid retireAfter RFC3339 timestamp %q", raw)
+	}
+	return nil
+}
+
+func isEntryRetired(kid, active, retireAfter string, now time.Time) bool {
+	if kid == active {
+		return false
+	}
+	trimmed := strings.TrimSpace(retireAfter)
+	if trimmed == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, trimmed)
+	if err != nil {
+		return true
+	}
+	return !t.After(now.UTC())
+}
+
 func ValidateRetireConfig(rawPolicy string, rawGraceSeconds int64) error {
 	p := strings.ToLower(strings.TrimSpace(rawPolicy))
 	switch p {

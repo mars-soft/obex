@@ -87,7 +87,7 @@ class ObexClient(
             .put("Last-Event-ID", lastEventId)
             .put("X-Obex-Device", deviceId)
             .put("X-Obex-Nonce", nonce)
-            .put("X-Obex-Mac", CryptoKeystore.macCommand(macKey, "stream", nonce, ByteArray(0)))
+            .put("X-Obex-Mac", CryptoKeystore.macCommand(macKey, "GET", "/api/v1/stream", "stream", nonce, ByteArray(0)))
         val handleRef = AtomicReference<StreamHandle?>(null)
         val rejected = AtomicBoolean(false)
         val listener = object : StreamListener {
@@ -162,7 +162,7 @@ class ObexClient(
             val headers = linkedMapOf(
                 "X-Obex-Device" to deviceId,
                 "X-Obex-Nonce" to nonce,
-                "X-Obex-Mac" to CryptoKeystore.macCommand(macKey, action, nonce, bodyBytes)
+                "X-Obex-Mac" to CryptoKeystore.macCommand(macKey, method, path, action, nonce, bodyBytes)
             )
             val res = rawRequest(method, path, bodyStr, headers, readTimeoutMs)
             if (!CryptoKeystore.verifyServerMac(

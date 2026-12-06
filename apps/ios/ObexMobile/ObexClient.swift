@@ -248,7 +248,7 @@ final class ObexClient {
                     "Last-Event-ID": lastID,
                     "X-Obex-Device": deviceId,
                     "X-Obex-Nonce": nonce,
-                    "X-Obex-Mac": DeviceAuthKeychain.macCommand(macKey: macKey, action: "stream", nonce: nonce, body: Data()),
+                    "X-Obex-Mac": DeviceAuthKeychain.macCommand(macKey: macKey, method: "GET", path: "/api/v1/stream", action: "stream", nonce: nonce, body: Data()),
                 ]
 
                 let (fatal, errMsg): (Bool, String) = await withTaskCancellationHandler {
@@ -347,7 +347,7 @@ final class ObexClient {
             let headers: [String: String] = [
                 "X-Obex-Device": deviceId,
                 "X-Obex-Nonce": nonce,
-                "X-Obex-Mac": DeviceAuthKeychain.macCommand(macKey: key, action: action, nonce: nonce, body: bodyData),
+                "X-Obex-Mac": DeviceAuthKeychain.macCommand(macKey: key, method: method, path: path, action: action, nonce: nonce, body: bodyData),
             ]
             let res = try await rawRequest(method: method, path: path, body: body, headers: headers, timeoutMs: timeoutMs)
             if !DeviceAuthKeychain.verifyServerMac(

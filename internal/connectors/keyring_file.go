@@ -2,12 +2,16 @@ package connectors
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/mars-soft/obex/pkg/keyring"
@@ -25,6 +29,9 @@ func lockKeyringPath(path string) func() {
 	if abs, err := filepath.Abs(clean); err == nil {
 		clean = abs
 	}
+	if realDir, err := filepath.EvalSymlinks(filepath.Dir(clean)); err == nil {
+		clean = filepath.Join(realDir, filepath.Base(clean))
+	}
 	keyringLocksMu.Lock()
 	mu, ok := keyringLocks[clean]
 	if !ok {
@@ -33,7 +40,28 @@ func lockKeyringPath(path string) func() {
 	}
 	keyringLocksMu.Unlock()
 	mu.Lock()
-	return mu.Unlock
+
+	var lockFile *os.File
+	lockDir := filepath.Join(os.TempDir(), fmt.Sprintf("obex-krlock-%d", os.Getuid()))
+	if err := os.MkdirAll(lockDir, 0o700); err == nil {
+		_ = os.Chmod(lockDir, 0o700)
+		sum := sha256.Sum256([]byte(clean))
+		lfPath := filepath.Join(lockDir, hex.EncodeToString(sum[:])+".lock")
+		if f, err := os.OpenFile(lfPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600); err == nil {
+			if syscall.Flock(int(f.Fd()), syscall.LOCK_EX) == nil {
+				lockFile = f
+			} else {
+				_ = f.Close()
+			}
+		}
+	}
+	return func() {
+		if lockFile != nil {
+			_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+			_ = lockFile.Close()
+		}
+		mu.Unlock()
+	}
 }
 
 func rejectSymlink(path string) error {
@@ -50,6 +78,18 @@ func rejectSymlink(path string) error {
 	return nil
 }
 
+func readKeyringFileSafe(path string) ([]byte, error) {
+	if err := rejectSymlink(path); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, 512*1024+1))
+}
+
 func (c *KeyringFileConnector) Name() string { return "keyring-file" }
 
 func (c *KeyringFileConnector) Stage(_ context.Context, req SwapRequest) (PhaseResult, error) {
@@ -59,10 +99,7 @@ func (c *KeyringFileConnector) Stage(_ context.Context, req SwapRequest) (PhaseR
 	}
 	unlock := lockKeyringPath(path)
 	defer unlock()
-	if err := rejectSymlink(path); err != nil {
-		return PhaseResult{}, err
-	}
-	raw, err := os.ReadFile(path)
+	raw, err := readKeyringFileSafe(path)
 	if err != nil {
 		return PhaseResult{}, err
 	}
@@ -126,10 +163,7 @@ func (c *KeyringFileConnector) Promote(_ context.Context, req SwapRequest, stage
 	path := staged.Material["path"]
 	unlock := lockKeyringPath(path)
 	defer unlock()
-	if err := rejectSymlink(path); err != nil {
-		return PhaseResult{}, err
-	}
-	raw, err := os.ReadFile(path)
+	raw, err := readKeyringFileSafe(path)
 	if err != nil {
 		return PhaseResult{}, err
 	}
@@ -160,10 +194,7 @@ func (c *KeyringFileConnector) Verify(_ context.Context, req SwapRequest, staged
 	path := staged.Material["path"]
 	unlock := lockKeyringPath(path)
 	defer unlock()
-	if err := rejectSymlink(path); err != nil {
-		return err
-	}
-	raw, err := os.ReadFile(path)
+	raw, err := readKeyringFileSafe(path)
 	if err != nil {
 		return err
 	}
@@ -215,10 +246,7 @@ func (c *KeyringFileConnector) Retire(_ context.Context, req SwapRequest, staged
 	oldActive := staged.Material["oldActive"]
 	unlock := lockKeyringPath(path)
 	defer unlock()
-	if err := rejectSymlink(path); err != nil {
-		return PhaseResult{}, err
-	}
-	raw, err := os.ReadFile(path)
+	raw, err := readKeyringFileSafe(path)
 	if err != nil {
 		return PhaseResult{}, err
 	}
@@ -279,10 +307,7 @@ func (c *KeyringFileConnector) Rollback(_ context.Context, req SwapRequest, stag
 	oldActive := staged.Material["oldActive"]
 	unlock := lockKeyringPath(path)
 	defer unlock()
-	if err := rejectSymlink(path); err != nil {
-		return err
-	}
-	raw, err := os.ReadFile(path)
+	raw, err := readKeyringFileSafe(path)
 	if err != nil {
 		return err
 	}

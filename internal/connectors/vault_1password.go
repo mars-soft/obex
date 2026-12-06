@@ -1,11 +1,14 @@
 package connectors
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os/exec"
+	"strings"
 )
 
 type OnePasswordConnector struct{}
@@ -25,17 +28,16 @@ func (c *OnePasswordConnector) Stage(ctx context.Context, req SwapRequest) (Phas
 	if _, err := exec.LookPath("op"); err != nil {
 		return PhaseResult{}, fmt.Errorf("obex: 1password cli (op) not found")
 	}
-	if vault == "" || item == "" {
-		return PhaseResult{}, fmt.Errorf("obex: 1password connector requires metadata.vault and metadata.item")
+	if vault == "" || item == "" || strings.HasPrefix(vault, "-") || strings.HasPrefix(item, "-") || strings.HasPrefix(field, "-") {
+		return PhaseResult{}, fmt.Errorf("obex: 1password connector requires valid metadata.vault, item, and field")
 	}
 	secret, err := randomSecret256()
 	if err != nil {
 		return PhaseResult{}, err
 	}
 	nextField := field + "_next"
-	cmd := exec.CommandContext(ctx, "op", "item", "edit", item, "--vault", vault, fmt.Sprintf("%s[password]=%s", nextField, secret))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return PhaseResult{}, fmt.Errorf("obex: op stage failed: %s", string(out))
+	if err := opEditPasswordFieldViaStdin(ctx, vault, item, nextField, secret); err != nil {
+		return PhaseResult{}, fmt.Errorf("obex: op stage failed: %w", err)
 	}
 	return PhaseResult{
 		Detail:   fmt.Sprintf("staged %s in 1Password %s/%s (%s)", req.NewKeyID, vault, item, nextField),
@@ -52,9 +54,8 @@ func (c *OnePasswordConnector) Promote(ctx context.Context, req SwapRequest, sta
 	if err != nil {
 		return PhaseResult{}, err
 	}
-	cmd := exec.CommandContext(ctx, "op", "item", "edit", item, "--vault", vault, fmt.Sprintf("%s[password]=%s", field, string(valOut)))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return PhaseResult{}, fmt.Errorf("obex: op promote failed: %s", string(out))
+	if err := opEditPasswordFieldViaStdin(ctx, vault, item, field, strings.TrimSpace(string(valOut))); err != nil {
+		return PhaseResult{}, fmt.Errorf("obex: op promote failed: %w", err)
 	}
 	return PhaseResult{Detail: fmt.Sprintf("promoted %s to %s in 1Password %s/%s", req.NewKeyID, field, vault, item)}, nil
 }
@@ -82,6 +83,51 @@ func (c *OnePasswordConnector) Retire(ctx context.Context, req SwapRequest, stag
 }
 
 func (c *OnePasswordConnector) Rollback(_ context.Context, _ SwapRequest, _ PhaseResult) error {
+	return nil
+}
+
+func opEditPasswordFieldViaStdin(ctx context.Context, vault, item, fieldLabel, value string) error {
+	raw, err := exec.CommandContext(ctx, "op", "item", "get", item, "--vault", vault, "--format", "json").Output()
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	fields, _ := doc["fields"].([]any)
+	updated := false
+	for _, elem := range fields {
+		fm, ok := elem.(map[string]any)
+		if !ok {
+			continue
+		}
+		if fm["label"] == fieldLabel || fm["id"] == fieldLabel {
+			fm["value"] = value
+			fm["type"] = "CONCEALED"
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		fields = append(fields, map[string]any{
+			"id":    fieldLabel,
+			"label": fieldLabel,
+			"type":  "CONCEALED",
+			"value": value,
+		})
+	}
+	doc["fields"] = fields
+	patched, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	defer clear(patched)
+	cmd := exec.CommandContext(ctx, "op", "item", "edit", item, "--vault", vault)
+	cmd.Stdin = bytes.NewReader(patched)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s", strings.TrimSpace(string(out)))
+	}
 	return nil
 }
 

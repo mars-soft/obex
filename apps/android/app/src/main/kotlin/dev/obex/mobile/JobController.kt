@@ -60,7 +60,8 @@ class JobController(
         val client = getClient() ?: return
         onWhisper("Cancelling…")
         io.execute {
-            runCatching { client.signedPost("job_cancel", "/api/v1/jobs/$id/cancel", JSONObject(), node.deviceId) }
+            val enc = java.net.URLEncoder.encode(id, "UTF-8")
+            runCatching { client.signedPost("job_cancel", "/api/v1/jobs/$enc/cancel", JSONObject(), node.deviceId) }
         }
     }
 
@@ -80,8 +81,9 @@ class JobController(
         val client = getClient() ?: return
         io.execute {
             try {
+                val enc = java.net.URLEncoder.encode(jobId, "UTF-8")
                 val payload = JSONObject().put("connector", connector).put("token", token).put("skip", skip)
-                client.signedPost("job_auth", "/api/v1/jobs/$jobId/auth", payload, node.deviceId)
+                client.signedPost("job_auth", "/api/v1/jobs/$enc/auth", payload, node.deviceId)
             } catch (_: Exception) {
                 activity.runOnUiThread {
                     shownAuthKey = null

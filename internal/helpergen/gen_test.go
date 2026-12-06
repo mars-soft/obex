@@ -59,6 +59,19 @@ const legacy = signer1.verifyToken("not-a-jwt", (raw) => raw === "not-a-jwt" ? {
 assert.equal(legacy.keyId, "legacy");
 assert.equal(legacy.payload.sub, "legacy-user");
 
+assert.throws(() => signer1.verifyToken(
+  Buffer.from(JSON.stringify({ alg: "EdDSA", kid: "pruned-kid", typ: "obex+tok" })).toString("base64url") + ".e30.abc",
+  () => ({ sub: "forged" })
+), /unknown key id/);
+assert.throws(() => signer1.verifyToken(
+  Buffer.from("null").toString("base64url") + ".e30.abc",
+  () => ({ sub: "forged" })
+), /invalid signed token/);
+const immSigner = loadSigningKeyring({ rawJson: JSON.stringify({ ...rawSig, retirePolicy: "immediate" }) });
+assert.throws(() => immSigner.verifyToken("not-a-jwt", () => ({ sub: "blocked-by-immediate" })), /invalid signed token/);
+const padSecretSigner = loadSigningKeyring({ rawJson: JSON.stringify({ active: "k1", allowedAlgs: ["HS256"], keys: { k1: { alg: "HS256", secret: "===" } } }) });
+assert.throws(() => padSecretSigner.signToken({ sub: "x" }), /invalid HS256 secret/);
+
 const rawAead = JSON.parse(readFileSync(process.env.AEAD_PATH, "utf8"));
 const cipher = loadAEADKeyring({ rawJson: JSON.stringify(rawAead) });
 const env = cipher.sealData("hello-obex", "aad-1");
@@ -161,6 +174,14 @@ func TestRoundTrip(t *testing.T) {
 	if _, err := emptyHS.SignToken([]byte("{}")); err == nil {
 		t.Fatal("expected empty HS256 secret to fail")
 	}
+	shortHS := &Signer{Active: "k0", AllowedAlgs: []string{"HS256"}, Keys: map[string]SigningKeyEntry{"k0": {Alg: "HS256", Secret: "AAAA"}}}
+	if _, err := shortHS.SignToken([]byte("{}")); err == nil {
+		t.Fatal("expected short HS256 secret to fail")
+	}
+	tampered := tok + "x"
+	if _, _, err := s1.VerifyTokenWithFallback(tampered, func(string) ([]byte, error) { return []byte("{\"sub\":\"forged\"}"), nil }); err == nil {
+		t.Fatal("expected tampered Obex token not to fall back to legacy verifier")
+	}
 	ciph := &Cipher{
 		Active:      "k1",
 		AllowedAlgs: []string{"aes-256-gcm"},
@@ -229,6 +250,18 @@ empty_hs = obex_crypto.ObexSigner({"active": "k1", "allowedAlgs": ["HS256"], "ke
 try:
     empty_hs.sign_token({"sub": "x"})
     raise SystemExit("EMPTY_HS256_NOT_BLOCKED")
+except ValueError:
+    pass
+short_hs = obex_crypto.ObexSigner({"active": "k1", "allowedAlgs": ["HS256"], "keys": {"k1": {"alg": "HS256", "secret": "AAAA"}}})
+try:
+    short_hs.sign_token({"sub": "x"})
+    raise SystemExit("SHORT_HS256_NOT_BLOCKED")
+except ValueError:
+    pass
+forged_obex = base64.urlsafe_b64encode(json.dumps({"alg": "HS256", "kid": "pruned", "typ": "obex+tok"}).encode()).rstrip(b"=").decode() + ".e30.abc"
+try:
+    s.verify_token(forged_obex, legacy_verify=lambda _: {"sub": "forged"})
+    raise SystemExit("OBEX_TOK_DOWNGRADE_NOT_BLOCKED")
 except ValueError:
     pass
 print("PY_HELPER_OK")

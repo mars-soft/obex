@@ -138,10 +138,7 @@ func applySigningRetire(kr *keyring.SigningKeyring, oldActive, pol string, grace
 func RetireDueKeyringFile(path, slot string, now time.Time, dryRun, confirmReencrypted, force bool) (RetireOutcome, error) {
 	unlock := lockKeyringPath(path)
 	defer unlock()
-	if err := rejectSymlink(path); err != nil {
-		return RetireOutcome{}, err
-	}
-	raw, err := os.ReadFile(path)
+	raw, err := readKeyringFileSafe(path)
 	if err != nil {
 		return RetireOutcome{}, err
 	}

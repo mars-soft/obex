@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -121,6 +122,8 @@ func TestSequentialBrokerAuthQueueAndRetry(t *testing.T) {
 	t.Setenv("TEST_READY_OK", "1")
 
 	dir := t.TempDir()
+	legacyTokensPath := filepath.Join(dir, "broker-tokens.json")
+	_ = os.WriteFile(legacyTokensPath, []byte(`{"CLOUDFLARE_API_TOKEN":"stale"}`), 0o600)
 	store, err := inventory.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -196,6 +199,12 @@ func TestSequentialBrokerAuthQueueAndRetry(t *testing.T) {
 	srv.stateMu.RUnlock()
 	if rep == nil || rep.Succeeded != 4 || rep.Failed != 0 {
 		t.Fatalf("expected all 4 assets rotated after sequential auth, got %+v", rep)
+	}
+	if _, err := os.Stat(legacyTokensPath); !os.IsNotExist(err) {
+		t.Fatalf("expected zero-plaintext TokenStore to delete/omit broker-tokens.json, got err=%v", err)
+	}
+	if got := os.Getenv("CLOUDFLARE_API_TOKEN"); got != "" {
+		t.Fatalf("expected CLOUDFLARE_API_TOKEN cleared from process env after job finished, got %q", got)
 	}
 }
 

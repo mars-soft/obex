@@ -10,7 +10,7 @@ Group=obex
 StateDirectory=obex
 Environment=OBEX_STATE_DIR=/var/lib/obex
 EnvironmentFile=-/etc/obex/obex.env
-ExecStart=/usr/local/bin/obex serve -local 127.0.0.1:8787 -remote ${OBEX_TAILNET_ADDR} -advertise ${OBEX_TAILNET_ADDR}
+ExecStart=/usr/local/bin/obex serve -local off -remote ${OBEX_TAILNET_ADDR} -advertise ${OBEX_TAILNET_ADDR}
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true

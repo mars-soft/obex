@@ -102,8 +102,8 @@ func (s *Server) handleRunPlaybook(w http.ResponseWriter, r *http.Request, actor
 		writeErr(w, http.StatusBadRequest, "phone-direct playbooks execute directly from the mobile app vault")
 		return
 	}
-	if !req.DryRun && len(req.Vars) > 0 {
-		writeErr(w, http.StatusBadRequest, "runtime vars override is forbidden on live runs")
+	if len(req.Vars) > 0 {
+		writeErr(w, http.StatusBadRequest, "runtime vars override is forbidden")
 		return
 	}
 	rec := playbook.Execute(r.Context(), pb, playbook.RunOptions{

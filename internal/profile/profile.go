@@ -122,6 +122,14 @@ func BuiltinProfiles() map[string]CryptoProfile {
 	}
 }
 
+func ResolveBuiltin(name string) (CryptoProfile, error) {
+	builtins := BuiltinProfiles()
+	if p, ok := builtins[strings.TrimSpace(name)]; ok {
+		return p, nil
+	}
+	return CryptoProfile{}, fmt.Errorf("obex: unknown built-in profile %q", name)
+}
+
 func Resolve(nameOrPath string) (CryptoProfile, error) {
 	builtins := BuiltinProfiles()
 	if p, ok := builtins[nameOrPath]; ok {

@@ -120,7 +120,7 @@ func BuildAgentPrompt(assets []inventory.Asset, prof profile.CryptoProfile, stat
 }
 
 func (s *Server) handleAgentPrompt(w http.ResponseWriter, r *http.Request, _ string, _ []byte) {
-	prof, err := profile.Resolve(s.currentProfile())
+	prof, err := profile.ResolveBuiltin(s.currentProfile())
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -130,7 +130,11 @@ func (s *Server) handleAgentPrompt(w http.ResponseWriter, r *http.Request, _ str
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	text, briefPath, count, err := BuildAgentPrompt(snap.Assets, prof, s.auth.StateDir())
+	assets := snap.Assets
+	if sandboxRoots := s.getSandboxRepos(); len(sandboxRoots) > 0 {
+		assets = filterAssetsWithinSandbox(assets, sandboxRoots)
+	}
+	text, briefPath, count, err := BuildAgentPrompt(assets, prof, s.auth.StateDir())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

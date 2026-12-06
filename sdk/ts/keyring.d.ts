@@ -1,11 +1,16 @@
+export type AEADAlg = "aes-256-gcm" | "chacha20-poly1305";
+
 export interface AEADKeyEntry {
-  alg: "aes-256-gcm";
+  alg: AEADAlg;
   key: string;
+  retireAfter?: string;
 }
 
 export interface AEADKeyringSpec {
   active: string;
   allowedAlgs?: string[];
+  retirePolicy?: string;
+  graceSeconds?: number;
   keys: Record<string, AEADKeyEntry>;
 }
 
@@ -16,15 +21,18 @@ export interface SigningKeyEntry {
   secret?: string;
   privatePem?: string;
   publicPem?: string;
+  retireAfter?: string;
 }
 
 export interface SigningKeyringSpec {
   active: string;
   allowedAlgs?: string[];
+  retirePolicy?: string;
+  graceSeconds?: number;
   keys: Record<string, SigningKeyEntry>;
 }
 
-export function generateAEADKey(alg?: "aes-256-gcm"): AEADKeyEntry;
+export function generateAEADKey(alg?: AEADAlg): AEADKeyEntry;
 export function generateSigningKey(alg?: SigningAlg): SigningKeyEntry;
 
 export class AEADKeyring {

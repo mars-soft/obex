@@ -24,10 +24,17 @@ type Store struct {
 	hmacKey []byte
 }
 
+type auditHeadCheckpoint struct {
+	Seq       int64  `json:"seq"`
+	EntryHash string `json:"entryHash"`
+	MAC       string `json:"mac"`
+}
+
 func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	_ = os.Chmod(dir, 0o700)
 	s := &Store{dir: dir}
 	if err := s.loadOrCreateLedgerKey(); err != nil {
 		return nil, err
@@ -41,11 +48,20 @@ func (s *Store) loadOrCreateLedgerKey() error {
 	keyPath := filepath.Join(s.dir, "ledger-hmac.key")
 	raw, err := os.ReadFile(keyPath)
 	if err == nil {
-		key, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(string(raw)))
+		_ = os.Chmod(keyPath, 0o600)
+		trimmed := strings.TrimSpace(string(raw))
+		anchored := strings.HasPrefix(trimmed, "v2:")
+		b64 := strings.TrimPrefix(trimmed, "v2:")
+		key, err := base64.RawURLEncoding.DecodeString(b64)
 		if err != nil || len(key) != 32 {
 			return errors.New("obex: corrupted ledger hmac key")
 		}
 		s.hmacKey = key
+		if !anchored {
+			if err := s.bootstrapHeadFromV1Locked(b64); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	if !os.IsNotExist(err) {
@@ -62,17 +78,46 @@ func (s *Store) loadOrCreateLedgerKey() error {
 		if err := os.Remove(legacyKeyPath); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("obex: remove legacy ed25519 ledger key: %w", err)
 		}
+		_ = os.Remove(filepath.Join(s.dir, "ledger-head.json"))
 	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return err
 	}
-	enc := base64.RawURLEncoding.EncodeToString(key) + "\n"
-	if err := os.WriteFile(keyPath, []byte(enc), 0o600); err != nil {
+	s.hmacKey = key
+	if _, statErr := os.Stat(filepath.Join(s.dir, "audit.jsonl")); os.IsNotExist(statErr) {
+		if err := s.writeHeadCheckpointLocked(0, "genesis"); err != nil {
+			return err
+		}
+	}
+	enc := "v2:" + base64.RawURLEncoding.EncodeToString(key) + "\n"
+	return os.WriteFile(keyPath, []byte(enc), 0o600)
+}
+
+func (s *Store) bootstrapHeadFromV1Locked(b64Key string) error {
+	entries, err := s.readAuditLocked()
+	if err != nil {
 		return err
 	}
-	s.hmacKey = key
-	return nil
+	if err := s.verifyEntriesLocked(entries); err != nil {
+		return err
+	}
+	var seq int64
+	hash := "genesis"
+	if len(entries) > 0 {
+		last := entries[len(entries)-1]
+		seq = last.Seq
+		hash = last.EntryHash
+	}
+	if err := s.writeHeadCheckpointLocked(seq, hash); err != nil {
+		return err
+	}
+	tmp := filepath.Join(s.dir, "ledger-hmac.key.tmp")
+	dst := filepath.Join(s.dir, "ledger-hmac.key")
+	if err := os.WriteFile(tmp, []byte("v2:"+b64Key+"\n"), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
 }
 
 func (s *Store) SaveSnapshot(assets []Asset) error {
@@ -243,11 +288,46 @@ func (s *Store) AppendAudit(entry AuditEntry) (AuditEntry, error) {
 	if err != nil {
 		return AuditEntry{}, err
 	}
-	defer f.Close()
+	_ = f.Chmod(0o600)
 	if _, err := f.Write(append(line, '\n')); err != nil {
+		_ = f.Close()
+		return AuditEntry{}, err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return AuditEntry{}, err
+	}
+	if err := f.Close(); err != nil {
+		return AuditEntry{}, err
+	}
+	if err := s.writeHeadCheckpointLocked(entry.Seq, entry.EntryHash); err != nil {
 		return AuditEntry{}, err
 	}
 	return entry, nil
+}
+
+func (s *Store) computeHeadMAC(seq int64, entryHash string) []byte {
+	mac := hmac.New(sha256.New, s.hmacKey)
+	fmt.Fprintf(mac, "obex-audit-head-v1:%d:%s", seq, entryHash)
+	return mac.Sum(nil)
+}
+
+func (s *Store) writeHeadCheckpointLocked(seq int64, entryHash string) error {
+	cp := auditHeadCheckpoint{
+		Seq:       seq,
+		EntryHash: entryHash,
+		MAC:       base64.RawURLEncoding.EncodeToString(s.computeHeadMAC(seq, entryHash)),
+	}
+	raw, err := json.Marshal(cp)
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(s.dir, "ledger-head.json.tmp")
+	dst := filepath.Join(s.dir, "ledger-head.json")
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
 }
 
 func (s *Store) ReadAudit(limit int) ([]AuditEntry, error) {
@@ -263,13 +343,7 @@ func (s *Store) ReadAudit(limit int) ([]AuditEntry, error) {
 	return entries, nil
 }
 
-func (s *Store) VerifyAuditChain() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entries, err := s.readAuditLocked()
-	if err != nil {
-		return err
-	}
+func (s *Store) verifyEntriesLocked(entries []AuditEntry) error {
 	expectedPrev := "genesis"
 	for i, e := range entries {
 		if e.Seq != int64(i+1) {
@@ -299,6 +373,56 @@ func (s *Store) VerifyAuditChain() error {
 			return fmt.Errorf("obex: invalid signature at seq %d", e.Seq)
 		}
 		expectedPrev = e.EntryHash
+	}
+	return nil
+}
+
+func (s *Store) VerifyAuditChain() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := s.readAuditLocked()
+	if err != nil {
+		return err
+	}
+	if err := s.verifyEntriesLocked(entries); err != nil {
+		return err
+	}
+	headPath := filepath.Join(s.dir, "ledger-head.json")
+	headRaw, err := os.ReadFile(headPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return errors.New("obex: audit head checkpoint missing")
+		}
+		return err
+	}
+	var cp auditHeadCheckpoint
+	if err := json.Unmarshal(headRaw, &cp); err != nil || cp.Seq < 0 || cp.EntryHash == "" {
+		return errors.New("obex: corrupted audit head checkpoint")
+	}
+	gotMAC, err := base64.RawURLEncoding.DecodeString(cp.MAC)
+	if err != nil || !hmac.Equal(s.computeHeadMAC(cp.Seq, cp.EntryHash), gotMAC) {
+		return errors.New("obex: audit head checkpoint signature invalid")
+	}
+	if cp.Seq == 0 {
+		if cp.EntryHash != "genesis" {
+			return errors.New("obex: invalid genesis audit head checkpoint")
+		}
+		if len(entries) > 0 {
+			last := entries[len(entries)-1]
+			_ = s.writeHeadCheckpointLocked(last.Seq, last.EntryHash)
+		}
+		return nil
+	}
+	if int64(len(entries)) < cp.Seq {
+		return fmt.Errorf("obex: audit ledger truncated or missing (got %d entries, expected >= %d)", len(entries), cp.Seq)
+	}
+	atCP := entries[cp.Seq-1]
+	if atCP.Seq != cp.Seq || atCP.EntryHash != cp.EntryHash {
+		return fmt.Errorf("obex: audit ledger diverged from checkpoint at seq %d", cp.Seq)
+	}
+	if int64(len(entries)) > cp.Seq {
+		last := entries[len(entries)-1]
+		_ = s.writeHeadCheckpointLocked(last.Seq, last.EntryHash)
 	}
 	return nil
 }

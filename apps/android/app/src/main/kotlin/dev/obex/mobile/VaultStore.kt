@@ -61,8 +61,16 @@ object VaultStore {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val AES_ALIAS = "obex_breakglass_aes_v1"
 
+    private fun credAad(id: String, provider: String, allowedHosts: List<String>): ByteArray {
+        val hosts = allowedHosts.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.sorted().joinToString(",")
+        return "obex-vault-v2:$id:${provider.trim().lowercase()}:$hosts".toByteArray(Charsets.UTF_8)
+    }
+
     fun protectionLabel(ctx: Context): String {
-        ensureVaultKey(ctx)
+        if (!BiometricGate.isDeviceSecure(ctx)) {
+            return "Screen lock required"
+        }
+        runCatching { ensureVaultKey(ctx) }
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_PROTECTION, "Hardware Keystore") ?: "Hardware Keystore"
     }
@@ -79,44 +87,54 @@ object VaultStore {
     }
 
     private fun ensureVaultKey(ctx: Context): SecretKey {
+        if (!BiometricGate.isDeviceSecure(ctx)) {
+            throw IllegalStateException("Set a screen lock (PIN, pattern, or biometric) before using the break-glass token vault")
+        }
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (ks.containsAlias(AES_ALIAS)) {
+            val existingLabel = prefs.getString(KEY_PROTECTION, "").orEmpty()
+            if (existingLabel == "Hardware TEE" || existingLabel.contains("set device lock")) {
+                val hasSaved = runCatching { JSONArray(prefs.getString(KEY_CREDS, "[]")).length() > 0 }.getOrDefault(false)
+                if (!hasSaved) {
+                    runCatching { ks.deleteEntry(AES_ALIAS) }
+                }
+            }
+        }
         if (!ks.containsAlias(AES_ALIAS)) {
-            val bm = ctx.getSystemService(BiometricManager::class.java)
-            val canBio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL) == BiometricManager.BIOMETRIC_SUCCESS
             val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-            val buildSpec = { strongBox: Boolean, requireAuth: Boolean ->
+            val buildSpec = { strongBox: Boolean ->
                 KeyGenParameterSpec.Builder(AES_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)
+                    .setUserAuthenticationRequired(true)
+                    .setInvalidatedByBiometricEnrollment(true)
                     .apply {
                         if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                             setIsStrongBoxBacked(true)
                         }
-                        if (requireAuth) {
-                            setUserAuthenticationRequired(true)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                setUserAuthenticationParameters(
-                                    30,
-                                    KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL
-                                )
-                            }
-                            setInvalidatedByBiometricEnrollment(true)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            setUserAuthenticationParameters(
+                                30,
+                                KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            setUserAuthenticationValidityDurationSeconds(30)
                         }
                     }
                     .build()
             }
-            var label = "Hardware TEE"
+            var label = "TEE + Biometric"
             val attempts = listOf(
-                Triple(true, canBio, if (canBio) "StrongBox + Biometric" else "StrongBox (set device lock)"),
-                Triple(false, canBio, if (canBio) "TEE + Biometric" else "TEE (set device lock)"),
-                Triple(false, false, "Hardware TEE")
+                true to "StrongBox + Biometric",
+                false to "TEE + Biometric"
             )
             var generated = false
-            for ((sb, auth, lbl) in attempts) {
+            for ((sb, lbl) in attempts) {
                 try {
-                    kg.init(buildSpec(sb, auth))
+                    kg.init(buildSpec(sb))
                     kg.generateKey()
                     label = lbl
                     generated = true
@@ -126,8 +144,8 @@ object VaultStore {
                 } catch (_: IllegalStateException) {
                 }
             }
-            require(generated) { "Unable to initialize Android Keystore vault key" }
-            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_PROTECTION, label).apply()
+            require(generated) { "Unable to initialize hardware-backed authenticated vault key" }
+            prefs.edit().putString(KEY_PROTECTION, label).apply()
         }
         return (ks.getEntry(AES_ALIAS, null) as KeyStore.SecretKeyEntry).secretKey
     }
@@ -144,7 +162,11 @@ object VaultStore {
     }
 
     fun saveCredential(ctx: Context, meta: VaultCredMeta, secret: VaultSecret) {
+        val aad = credAad(meta.id, meta.provider, meta.allowedHosts)
         val plain = JSONObject()
+            .put("id", meta.id)
+            .put("provider", meta.provider)
+            .put("allowedHosts", JSONArray(meta.allowedHosts))
             .put("token", secret.token)
             .put("secretKey", secret.secretKey)
             .put("sessionToken", secret.sessionToken)
@@ -154,6 +176,7 @@ object VaultStore {
             val key = ensureVaultKey(ctx)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key)
+            cipher.updateAAD(aad)
             val ct = cipher.doFinal(plain)
             Base64.encodeToString(cipher.iv, Base64.NO_WRAP) to Base64.encodeToString(ct, Base64.NO_WRAP)
         } catch (_: KeyPermanentlyInvalidatedException) {
@@ -171,6 +194,7 @@ object VaultStore {
             if (o.optString("id") != meta.id) next.put(o)
         }
         next.put(JSONObject().apply {
+            put("v", 2)
             put("id", meta.id)
             put("provider", meta.provider)
             put("label", meta.label)
@@ -191,12 +215,17 @@ object VaultStore {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             if (o.optString("id") != id) continue
+            val meta = parseCredMeta(o)
+            val ver = o.optInt("v", 1)
             val plain = try {
                 val key = ensureVaultKey(ctx)
                 val iv = Base64.decode(o.getString("iv"), Base64.NO_WRAP)
                 val ct = Base64.decode(o.getString("ct"), Base64.NO_WRAP)
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                if (ver >= 2) {
+                    cipher.updateAAD(credAad(meta.id, meta.provider, meta.allowedHosts))
+                }
                 cipher.doFinal(ct)
             } catch (_: KeyPermanentlyInvalidatedException) {
                 resetInvalidatedKey(ctx)
@@ -204,7 +233,12 @@ object VaultStore {
             }
             val secJson = JSONObject(String(plain, Charsets.UTF_8))
             plain.fill(0)
-            return parseCredMeta(o) to VaultSecret(
+            if (ver >= 2) {
+                if (secJson.optString("id") != meta.id || !secJson.optString("provider").equals(meta.provider, ignoreCase = true)) {
+                    throw SecurityException("Vault credential metadata mismatch for ${meta.id}")
+                }
+            }
+            return meta to VaultSecret(
                 token = secJson.optString("token"),
                 secretKey = secJson.optString("secretKey"),
                 sessionToken = secJson.optString("sessionToken")

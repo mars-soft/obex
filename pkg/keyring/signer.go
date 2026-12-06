@@ -17,6 +17,7 @@ import (
 	"hash"
 	"math/big"
 	"strings"
+	"time"
 )
 
 const (
@@ -128,13 +129,7 @@ func ParseSigningKeyring(data []byte) (*SigningKeyring, error) {
 	if err := json.Unmarshal(data, &kr); err != nil {
 		return nil, err
 	}
-	if kr.Active == "" {
-		return nil, errors.New("obex: signing keyring missing active key id")
-	}
-	if _, ok := kr.Keys[kr.Active]; !ok {
-		return nil, fmt.Errorf("%w: active %s", ErrUnknownKey, kr.Active)
-	}
-	if err := ValidateRetireConfig(kr.RetirePolicy, kr.GraceSeconds); err != nil {
+	if err := kr.Validate(); err != nil {
 		return nil, err
 	}
 	return &kr, nil
@@ -200,6 +195,9 @@ func (k *SigningKeyring) Verify(token string) ([]byte, string, string, error) {
 	}
 	if entry.Alg != hdr.Alg {
 		return nil, "", "", fmt.Errorf("%w: algorithm mismatch", ErrInvalidToken)
+	}
+	if isEntryRetired(hdr.Kid, k.Active, entry.RetireAfter, time.Now().UTC()) {
+		return nil, "", "", fmt.Errorf("%w: %s", ErrKeyRetired, hdr.Kid)
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
@@ -356,6 +354,12 @@ func verifyBytes(entry SigningKeyEntry, msg, sig []byte) error {
 }
 
 func (k *SigningKeyring) Stage(kid string, entry SigningKeyEntry) error {
+	if err := validateKeyID(kid); err != nil {
+		return err
+	}
+	if err := validateSigningEntry(entry); err != nil {
+		return err
+	}
 	if _, exists := k.Keys[kid]; exists {
 		return fmt.Errorf("obex: key id already exists: %s", kid)
 	}
@@ -367,9 +371,15 @@ func (k *SigningKeyring) Stage(kid string, entry SigningKeyEntry) error {
 }
 
 func (k *SigningKeyring) Promote(kid string) error {
+	if err := validateKeyID(kid); err != nil {
+		return err
+	}
 	entry, ok := k.Keys[kid]
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrUnknownKey, kid)
+	}
+	if err := validateSigningEntry(entry); err != nil {
+		return err
 	}
 	entry.RetireAfter = ""
 	k.Keys[kid] = entry

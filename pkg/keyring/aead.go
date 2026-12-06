@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/chacha20poly1305"
 )
@@ -95,6 +96,9 @@ func (k *AEADKeyring) Validate() error {
 	if k.Active == "" {
 		return errors.New("obex: keyring missing active key id")
 	}
+	if err := validateKeyID(k.Active); err != nil {
+		return err
+	}
 	if _, ok := k.Keys[k.Active]; !ok {
 		return fmt.Errorf("%w: active %s", ErrUnknownKey, k.Active)
 	}
@@ -102,6 +106,12 @@ func (k *AEADKeyring) Validate() error {
 		return err
 	}
 	for kid, entry := range k.Keys {
+		if err := validateKeyID(kid); err != nil {
+			return err
+		}
+		if err := validateRetireAfter(entry.RetireAfter); err != nil {
+			return err
+		}
 		if !isSupportedAEADAlg(entry.Alg) {
 			return fmt.Errorf("%w: %s on %s", ErrUnsupportedAlg, entry.Alg, kid)
 		}
@@ -128,6 +138,9 @@ func (k *AEADKeyring) isAllowed(alg string) bool {
 }
 
 func (k *AEADKeyring) Seal(plaintext, aad []byte) (string, error) {
+	if err := validateKeyID(k.Active); err != nil {
+		return "", err
+	}
 	entry, ok := k.Keys[k.Active]
 	if !ok {
 		return "", fmt.Errorf("%w: %s", ErrUnknownKey, k.Active)
@@ -136,8 +149,9 @@ func (k *AEADKeyring) Seal(plaintext, aad []byte) (string, error) {
 		return "", fmt.Errorf("%w: %s", ErrAlgorithmBanned, entry.Alg)
 	}
 	rawKey, err := base64.RawURLEncoding.DecodeString(entry.Key)
-	if err != nil {
-		return "", err
+	if err != nil || len(rawKey) != 32 {
+		clear(rawKey)
+		return "", errors.New("obex: invalid 32-byte key")
 	}
 	defer clear(rawKey)
 
@@ -180,10 +194,14 @@ func (k *AEADKeyring) Open(envelope string, aad []byte) ([]byte, string, error) 
 	if entry.Alg != alg {
 		return nil, "", fmt.Errorf("%w: header %s != key %s", ErrInvalidEnvelope, alg, entry.Alg)
 	}
+	if isEntryRetired(kid, k.Active, entry.RetireAfter, time.Now().UTC()) {
+		return nil, "", fmt.Errorf("%w: %s", ErrKeyRetired, kid)
+	}
 
 	rawKey, err := base64.RawURLEncoding.DecodeString(entry.Key)
-	if err != nil {
-		return nil, "", err
+	if err != nil || len(rawKey) != 32 {
+		clear(rawKey)
+		return nil, "", errors.New("obex: invalid 32-byte key")
 	}
 	defer clear(rawKey)
 
@@ -216,6 +234,21 @@ func (k *AEADKeyring) Open(envelope string, aad []byte) ([]byte, string, error) 
 }
 
 func (k *AEADKeyring) Stage(kid string, entry AEADKeyEntry) error {
+	if err := validateKeyID(kid); err != nil {
+		return err
+	}
+	if err := validateRetireAfter(entry.RetireAfter); err != nil {
+		return err
+	}
+	if !isSupportedAEADAlg(entry.Alg) {
+		return fmt.Errorf("%w: %s on %s", ErrUnsupportedAlg, entry.Alg, kid)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(entry.Key)
+	if err != nil || len(raw) != 32 {
+		clear(raw)
+		return fmt.Errorf("obex: invalid 32-byte key for %s", kid)
+	}
+	clear(raw)
 	if _, exists := k.Keys[kid]; exists {
 		return fmt.Errorf("obex: key id already exists: %s", kid)
 	}

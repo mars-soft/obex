@@ -82,7 +82,7 @@ func TestAPISwapGraceImmediateAndRetireEndpoint(t *testing.T) {
 
 	postJSON := func(path string, payload any) *httptest.ResponseRecorder {
 		b, _ := json.Marshal(payload)
-		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1"+path, bytes.NewReader(b))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
 		w := httptest.NewRecorder()
@@ -102,7 +102,7 @@ func TestAPISwapGraceImmediateAndRetireEndpoint(t *testing.T) {
 	if badAlg.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on mismatched targetAlg, got %d", badAlg.Code)
 	}
-	malformedReq := httptest.NewRequest(http.MethodPost, "/api/v1/swap", bytes.NewReader([]byte(`{"dryRun":"not-a-bool"}`)))
+	malformedReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/swap", bytes.NewReader([]byte(`{"dryRun":"not-a-bool"}`)))
 	malformedReq.Header.Set("Content-Type", "application/json")
 	malformedReq.Header.Set("Sec-Fetch-Site", "same-origin")
 	malformedW := httptest.NewRecorder()
@@ -111,7 +111,7 @@ func TestAPISwapGraceImmediateAndRetireEndpoint(t *testing.T) {
 		t.Fatalf("expected 400 on malformed swap JSON, got %d", malformedW.Code)
 	}
 
-	stReq := httptest.NewRequest(http.MethodGet, "/api/v1/state", nil)
+	stReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/state", nil)
 	stW := httptest.NewRecorder()
 	handler.ServeHTTP(stW, stReq)
 	var live LiveState

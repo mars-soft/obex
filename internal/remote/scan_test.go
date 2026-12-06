@@ -46,7 +46,7 @@ func TestHandleScanConfinedToSandboxRepos(t *testing.T) {
 		`{"auto":true}`,
 		`{"host":true,"paths":["` + filepath.ToSlash(outsideRepo) + `"]}`,
 	} {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/scan", bytes.NewBufferString(payload))
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/scan", bytes.NewBufferString(payload))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		srv.LocalHandler().ServeHTTP(rec, req)
@@ -70,5 +70,18 @@ func TestHandleScanConfinedToSandboxRepos(t *testing.T) {
 		if len(snap.Assets) != 1 || snap.Assets[0].Scope != "repo:sandbox-app" {
 			t.Fatalf("payload %s: unexpected assets leaked outside sandbox: %+v", payload, snap.Assets)
 		}
+	}
+
+	_, _ = store.UpsertAssets([]inventory.Asset{{
+		ID: "outside-kr", Name: "secret", Scope: "repo:outside-app", Slot: "sign.software",
+		CurrentAlg: "RS256", Readiness: inventory.ReadinessHotSwap, Connector: "keyring-file",
+		Metadata: map[string]string{"keyringFile": filepath.Join(outsideRepo, "secret.obex-keyring.json")},
+	}})
+	swapOutside := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/swap", bytes.NewBufferString(`{"profile":"pq-hybrid-2026","assetIds":["outside-kr"]}`))
+	swapOutside.Header.Set("Content-Type", "application/json")
+	swapRec := httptest.NewRecorder()
+	srv.LocalHandler().ServeHTTP(swapRec, swapOutside)
+	if swapRec.Code != http.StatusNotFound {
+		t.Fatalf("expected sandbox server to block swapping outside asset, got %d: %s", swapRec.Code, swapRec.Body.String())
 	}
 }

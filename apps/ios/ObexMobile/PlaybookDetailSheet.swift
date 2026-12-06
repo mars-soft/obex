@@ -26,7 +26,7 @@ struct PlaybookDetailSheet: View {
 
     private var varsList: [(String, String)] {
         let map = canonicalObj["vars"] as? [String: Any] ?? [:]
-        return map.map { ($0.key, String(describing: $0.value)) }.sorted { $0.0 < $1.0 }
+        return map.map { (cleanDisplay($0.key), cleanDisplay(String(describing: $0.value))) }.sorted { $0.0 < $1.0 }
     }
 
     private var stepsArray: [[String: Any]] {
@@ -165,6 +165,13 @@ struct PlaybookDetailSheet: View {
                 .font(.system(size: 12))
                 .foregroundStyle(ObexTheme.inkDim)
 
+            if let tech = stepTechnicalSummary(st, action: action) {
+                Text(tech)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(ObexTheme.inkMute)
+                    .padding(.top, 1)
+            }
+
             ForEach(Array(checklist.enumerated()), id: \.offset) { _, line in
                 if !line.isEmpty {
                     Text("• \(line)")
@@ -187,6 +194,66 @@ struct PlaybookDetailSheet: View {
             }
         }
         .padding(.vertical, 9)
+    }
+
+    private func cleanDisplay(_ raw: String) -> String {
+        raw.unicodeScalars.compactMap { s in
+            let v = s.value
+            if v == 0x061C || v == 0x180E || (0x200B...0x200F).contains(v) || (0x2028...0x202E).contains(v) || (0x2060...0x2069).contains(v) || v == 0xFEFF {
+                return nil
+            }
+            if v < 0x20 || (0x7F...0x9F).contains(v) {
+                return " "
+            }
+            return String(s)
+        }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func stepTechnicalSummary(_ st: [String: Any], action: String) -> String? {
+        var lines: [String] = []
+        switch action {
+        case "http.request", "aws.sigv4":
+            let method = cleanDisplay(st["method"] as? String ?? "POST")
+            let url = cleanDisplay(st["url"] as? String ?? "")
+            if !url.isEmpty { lines.append("\(method) \(url)") }
+            let cred = cleanDisplay(st["credentialRef"] as? String ?? "")
+            let awsSvc = cleanDisplay(st["awsService"] as? String ?? "")
+            let awsReg = cleanDisplay(st["awsRegion"] as? String ?? "")
+            if !cred.isEmpty {
+                let awsInfo = awsSvc.isEmpty ? "" : "  ·  aws:\(awsSvc)\(awsReg.isEmpty ? "" : "/\(awsReg)")"
+                lines.append("token: \(cred)\(awsInfo)")
+            }
+            if let hdrs = st["headers"] as? [String: Any], !hdrs.isEmpty {
+                let joined = hdrs.keys.sorted().map { k in
+                    "\(cleanDisplay(k))=\(cleanDisplay(String(describing: hdrs[k] ?? "")))"
+                }.joined(separator: ", ")
+                lines.append("headers: \(joined)")
+            }
+            let body = cleanDisplay(st["body"] as? String ?? "")
+            if !body.isEmpty {
+                lines.append("body: \(body)")
+            }
+            let dryUrl = cleanDisplay(st["dryRunUrl"] as? String ?? "")
+            if !dryUrl.isEmpty {
+                let dryRaw = cleanDisplay(st["dryRunMethod"] as? String ?? "")
+                let dryMethod = dryRaw.isEmpty ? "GET" : dryRaw
+                lines.append("dryRun: \(dryMethod) \(dryUrl)")
+            }
+        case "host.command":
+            if let cmd = st["command"] as? [String], !cmd.isEmpty {
+                let quoted = cmd.map { arg in
+                    let escaped = cleanDisplay(arg).replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                    return "\"\(escaped)\""
+                }
+                lines.append("cmd: " + quoted.joined(separator: " "))
+            }
+        case "portal.checklist":
+            let purl = cleanDisplay(st["portalUrl"] as? String ?? "")
+            if !purl.isEmpty { lines.append(purl) }
+        default:
+            break
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     private func plainStepDescription(_ st: [String: Any], action: String) -> String {

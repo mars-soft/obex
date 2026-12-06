@@ -8,6 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/mars-soft/obex/internal/inventory"
@@ -177,7 +179,16 @@ func cmdPlaybook(stateDir string, args []string) error {
 		if fs.NArg() < 1 {
 			return errors.New("usage: obex playbook approve <id>")
 		}
-		if fi, err := os.Stdin.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		ttyIn := os.Stdin
+		var openedTTY *os.File
+		if f, err := os.Open("/dev/tty"); err == nil {
+			openedTTY = f
+			ttyIn = f
+		}
+		if openedTTY != nil {
+			defer openedTTY.Close()
+		}
+		if fi, err := ttyIn.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
 			return errors.New("obex playbook approve requires an interactive TTY (or approve via biometric prompt on the Obex mobile app)")
 		}
 		id := fs.Arg(0)
@@ -189,27 +200,52 @@ func cmdPlaybook(stateDir string, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Playbook: %s (%s, %d steps)\nSHA-256:  %s\n", draft.Name, draft.Tier, len(draft.Steps), sha)
+		fmt.Printf("Playbook: %s (%s, %d steps)\nSHA-256:  %s\n", sanitizeTTY(draft.Name), sanitizeTTY(string(draft.Tier)), len(draft.Steps), sha)
 		if len(draft.Vars) > 0 {
 			fmt.Println("Vars:")
-			for k, v := range draft.Vars {
-				fmt.Printf("  %s = %s\n", k, v)
+			varKeys := make([]string, 0, len(draft.Vars))
+			for k := range draft.Vars {
+				varKeys = append(varKeys, k)
+			}
+			sort.Strings(varKeys)
+			for _, k := range varKeys {
+				fmt.Printf("  %s = %s\n", sanitizeTTY(k), sanitizeTTY(draft.Vars[k]))
 			}
 		}
 		for i, st := range draft.Steps {
-			fmt.Printf("  %d. [%s] %s %s\n", i+1, st.Provider, st.Method, st.URL)
+			fmt.Printf("  %d. [%s] %s %s\n", i+1, sanitizeTTY(st.Provider), sanitizeTTY(st.Method), sanitizeTTY(st.URL))
+			if st.CredentialRef != "" {
+				fmt.Printf("     credentialRef: %s\n", sanitizeTTY(st.CredentialRef))
+			}
+			if st.AWSService != "" || st.AWSRegion != "" {
+				fmt.Printf("     aws: service=%s region=%s\n", sanitizeTTY(st.AWSService), sanitizeTTY(st.AWSRegion))
+			}
+			if len(st.Headers) > 0 {
+				hKeys := make([]string, 0, len(st.Headers))
+				for hk := range st.Headers {
+					hKeys = append(hKeys, hk)
+				}
+				sort.Strings(hKeys)
+				for _, hk := range hKeys {
+					fmt.Printf("     header: %s: %s\n", sanitizeTTY(hk), sanitizeTTY(st.Headers[hk]))
+				}
+			}
 			if st.Body != "" {
-				fmt.Printf("     body: %s\n", st.Body)
+				fmt.Printf("     body: %s\n", sanitizeTTY(st.Body))
 			}
 			if st.DryRunURL != "" {
-				fmt.Printf("     dryRun: %s %s\n", st.DryRunMethod, st.DryRunURL)
+				fmt.Printf("     dryRun: %s %s\n", sanitizeTTY(st.DryRunMethod), sanitizeTTY(st.DryRunURL))
 			}
 			if len(st.Command) > 0 {
-				fmt.Printf("     cmd: %s\n", strings.Join(st.Command, " "))
+				quoted := make([]string, len(st.Command))
+				for ci, arg := range st.Command {
+					quoted[ci] = strconv.Quote(arg)
+				}
+				fmt.Printf("     cmd: %s\n", strings.Join(quoted, " "))
 			}
 		}
-		fmt.Printf("Type 'approve %s' to arm: ", id)
-		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		fmt.Printf("Type 'approve %s' to arm: ", sanitizeTTY(id))
+		line, _ := bufio.NewReader(ttyIn).ReadString('\n')
 		if strings.TrimSpace(line) != "approve "+id {
 			return errors.New("approval cancelled")
 		}
@@ -229,6 +265,21 @@ func cmdPlaybook(stateDir string, args []string) error {
 	default:
 		return fmt.Errorf("unknown playbook subcommand %q", args[0])
 	}
+}
+
+func sanitizeTTY(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == '\n' || r == '\t' {
+			b.WriteRune(' ')
+		} else if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			fmt.Fprintf(&b, "\\x%02x", r)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func readPlaybookFile(path string) (playbook.Playbook, error) {
