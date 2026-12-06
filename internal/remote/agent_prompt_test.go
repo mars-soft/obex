@@ -41,8 +41,8 @@ func TestBuildAgentPromptWritesBriefAndGroupsItems(t *testing.T) {
 	if !strings.Contains(text, "## Keys to Rotate") || !strings.Contains(text, "/repo/a.ts:10") {
 		t.Fatalf("unexpected prompt text:\n%s", text)
 	}
-	if !strings.Contains(text, "skills/obex-migrate/SKILL.md") || !strings.Contains(text, "obex helper init") {
-		t.Fatalf("expected prompt to reference obex-migrate skill and helper init:\n%s", text)
+	if !strings.Contains(text, "skills/obex-migrate/SKILL.md") || !strings.Contains(text, "obex helper init") || !strings.Contains(text, "--alg HS256") || !strings.Contains(text, "asymmetric-required") {
+		t.Fatalf("expected prompt to reference obex-migrate skill, HS256 helper init, and asymmetric-protocol triage:\n%s", text)
 	}
 	if !strings.Contains(text, "## Vendor-Locked Protocols (Do Not Modify)") || !strings.Contains(text, "Cloudflare Access (RS256)") {
 		t.Fatalf("expected vendor-locked protocols section:\n%s", text)
