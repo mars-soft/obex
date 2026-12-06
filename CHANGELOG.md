@@ -5,7 +5,7 @@ All notable changes to Obex are documented in this file.
 ## [v0.2.8] - 2026-12-06
 
 ### Improved
-- **Broader vendor-locked protocol detection (`internal/scanner`):** Automatically classifies Cloudflare Access verifiers, custom zero-dependency OIDC/JWKS ID-token verifiers, Apple App Attest, Apple StoreKit JWS (`signedPayload`), and Apple APNs provider JWTs as `vendor-locked` so third-party integrations are not misclassified as first-party refactors.
+- **Broader vendor-locked protocol detection (`internal/scanner`):** Automatically classifies custom zero-dependency OIDC/JWKS ID-token verifiers, Apple App Attest, Apple StoreKit JWS (`signedPayload`), and Apple APNs provider JWTs as `vendor-locked` while guarding verifier-only rules against matching files that sign first-party tokens.
 - **Clearer crypto migration triage (`skills/obex-migrate/SKILL.md`, `obex prompt`):** Added explicit resolution paths separating first-party symmetric tokens (`HS256` with `ttl`), encryption at rest (`aes-256-gcm` with `reencrypt`), asymmetric-required protocols (DPoP, X.509/PAdES PDF signing — `ES384`/`EdDSA`/`ML-DSA-65`, never symmetric `HS256`), TLS/nginx cert scripts (CNSA 1.0 P-384 + PQ-hybrid curves), third-party binary key flags, and stale docs/UI copy, plus a file-wide `obex:vendor-locked` isolation warning.
 - **Safer cloud SSH key rollover guidance (`skills/obex-break-glass/SKILL.md`):** Documented the zero-lockout order for rotating Hetzner/cloud SSH keys (`ssh-ed25519` added and verified on running hosts before removing legacy `ssh-rsa`/`ecdsa-sha2-nistp256` keys).
 

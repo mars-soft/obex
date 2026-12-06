@@ -34,7 +34,7 @@ Inspect each file reported under `needs-refactor` and classify it into the right
 
 | Finding class observed in repo | Right resolution | Use `obex helper init`? |
 | --- | --- | --- |
-| **First-party symmetric signing / session / internal API tokens** (you control signer and verifier) | Migrate to `HS256` keyring with `--retire-policy ttl --ttl <>=1× max TTL>` (or `immediate` for zero-TTL MACs) | **Yes** (`--alg HS256`) |
+| **First-party symmetric signing / session / internal API tokens** (you control signer and verifier) | Migrate to `HS256` keyring with `--retire-policy ttl --ttl <≥1× max TTL>` (or `immediate` for zero-TTL MACs) | **Yes** (`--alg HS256`) |
 | **First-party encryption at rest** (`Fernet`, `AES-CBC`, static `AES-GCM` DB columns/blobs) | Migrate to `aes-256-gcm` keyring with `--retire-policy reencrypt`, `legacyOpen`, and `needsReencrypt` sweep | **Yes** (`--alg aes-256-gcm`) |
 | **Asymmetric-required first-party protocols** (DPoP public-key PoP, X.509 / PAdES PDF signing, public-key verification) | Upgrade to `ES384` / `ECDSA-P384`, `EdDSA`, or `ML-DSA-65`; **never** downgrade to symmetric `HS256` | Only if keyring-backed (`--alg ES384` / `EdDSA` / Go `pkg/keyring`) |
 | **TLS / Nginx / certificate-generation scripts** (`openssl req`, `ssl_ecdh_curve`) | Upgrade directly to CNSA 1.0 P-384 (`ec_paramgen_curve:secp384r1`) and PQ-hybrid `ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024`; remove RSA and `prime256v1` | **No** (edit script/config directly) |
