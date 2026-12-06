@@ -37,23 +37,23 @@ if [ "${CI_FULL:-0}" = "1" ] || [ -z "$CHANGED" ]; then
   run_self_check=1
   run_ship_tests=1
 else
-  if printf '%s\n' "$CHANGED" | grep -qE '(^go\.mod$|^go\.sum$|\.go$)'; then
+  if grep -qE '(^go\.mod$|^go\.sum$|\.go$)' <<< "$CHANGED"; then
     run_go=1
     run_self_check=1
   fi
-  if printf '%s\n' "$CHANGED" | grep -qE '^(sdk/|apps/android/|apps/ios/)'; then
+  if grep -qE '^(sdk/|apps/android/|apps/ios/)' <<< "$CHANGED"; then
     run_self_check=1
   fi
-  if printf '%s\n' "$CHANGED" | grep -qE '^(sdk/ts/|pkg/keyring/)'; then
+  if grep -qE '^(sdk/ts/|pkg/keyring/)' <<< "$CHANGED"; then
     run_ts=1
   fi
-  if printf '%s\n' "$CHANGED" | grep -qE '(\.sh$)'; then
+  if grep -qE '(\.sh$)' <<< "$CHANGED"; then
     run_sh=1
   fi
-  if printf '%s\n' "$CHANGED" | grep -qE '(^\.tree-guard\.conf$|^ci-local\.sh$|^scripts/)'; then
+  if grep -qE '(^\.tree-guard\.conf$|^ci-local\.sh$|^scripts/)' <<< "$CHANGED"; then
     run_ship_tests=1
   fi
-  if printf '%s\n' "$CHANGED" | grep -qE '^(apps/android/|pkg/obexcore/|internal/playbook/|scripts/build-mobilecore\.sh)'; then
+  if grep -qE '^(apps/android/|pkg/obexcore/|internal/playbook/|scripts/build-mobilecore\.sh)' <<< "$CHANGED"; then
     run_android=1
   fi
 fi

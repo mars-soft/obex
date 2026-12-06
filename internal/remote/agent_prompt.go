@@ -64,8 +64,8 @@ func BuildAgentPrompt(assets []inventory.Asset, prof profile.CryptoProfile, stat
 	}
 
 	if len(code) > 0 {
-		b.WriteString("## First-Party Source Code to Migrate (Use Single Obex Helper)\n")
-		b.WriteString("Follow `skills/obex-migrate/SKILL.md`: inspect each token's real TTL (`exp` / `maxAge`) or DB encryption usage, run `obex helper init --lang <ts|go|py> --dir <src> --with-keyring --retire-policy <ttl|reencrypt|immediate> --ttl <duration>`, route all first-party signing/encryption calls through that single helper, keep legacy verification during token TTL / DB re-encryption, and run the repo test suite.\n\n")
+		b.WriteString("## First-Party Source Code to Migrate (Triage First, Then Single Obex Helper)\n")
+		b.WriteString("Follow `skills/obex-migrate/SKILL.md`: triage each hit before editing. Use `obex helper init --lang <ts|go|py> --dir <src> --with-keyring --alg HS256 --retire-policy ttl --ttl <duration>` for first-party symmetric tokens and `--alg aes-256-gcm --retire-policy reencrypt` for encryption at rest. Never swap asymmetric-required protocols (DPoP, X.509/PAdES PDF signing, public-key verification) to symmetric HS256 — use ES384, EdDSA, or ML-DSA-65 instead. Upgrade TLS/cert scripts directly to CNSA 1.0 P-384 + PQ-hybrid curves, fix stale copy directly, and isolate missed external vendor verifiers into dedicated vendor-locked files.\n\n")
 		for _, act := range code {
 			a := act.Asset
 			fmt.Fprintf(&b, "- **%s** (`%s` → `%s`)\n", a.Name, a.CurrentAlg, act.TargetAlg)

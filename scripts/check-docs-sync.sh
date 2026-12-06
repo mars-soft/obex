@@ -45,8 +45,8 @@ fi
 if git -C "$ROOT" rev-parse --verify "${BASE_REF}^{commit}" >/dev/null 2>&1; then
   BASE_GRADLE="$(git -C "$ROOT" show "${BASE_REF}:apps/android/app/build.gradle.kts" 2>/dev/null || true)"
   if [ -n "$BASE_GRADLE" ]; then
-    BASE_VER="$(printf '%s\n' "$BASE_GRADLE" | sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p' | head -n 1)"
-    BASE_CODE="$(printf '%s\n' "$BASE_GRADLE" | sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' | head -n 1)"
+    BASE_VER="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p' <<< "$BASE_GRADLE" | head -n 1)"
+    BASE_CODE="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' <<< "$BASE_GRADLE" | head -n 1)"
     if [ -n "$BASE_VER" ] && [ -n "$ANDROID_VER" ] && [ "$ANDROID_VER" != "$BASE_VER" ] && [[ "$BASE_CODE" =~ ^[0-9]+$ ]] && [[ "$ANDROID_CODE" =~ ^[0-9]+$ ]]; then
       if [ "$ANDROID_CODE" -le "$BASE_CODE" ]; then
         echo "[docs-sync] FAIL: versionName changed (${BASE_VER} -> ${ANDROID_VER}) without incrementing versionCode/CURRENT_PROJECT_VERSION (${BASE_CODE} -> ${ANDROID_CODE})" >&2
@@ -75,9 +75,9 @@ if [ -z "$CHANGED" ] && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/nul
 fi
 
 PRODUCT_RE='^(cmd/|internal/|pkg/|sdk/|apps/android/|apps/ios/|go\.mod$|go\.sum$)'
-if [ -n "$ANDROID_VER" ] && printf '%s\n' "$CHANGED" | grep -qE "$PRODUCT_RE"; then
+if [ -n "$ANDROID_VER" ] && grep -qE "$PRODUCT_RE" <<< "$CHANGED"; then
   DIRTY_PRODUCT=0
-  if [ -n "$DIRTY_FILES" ] && printf '%s\n' "$DIRTY_FILES" | grep -qE "$PRODUCT_RE"; then
+  if [ -n "$DIRTY_FILES" ] && grep -qE "$PRODUCT_RE" <<< "$DIRTY_FILES"; then
     DIRTY_PRODUCT=1
   fi
   HEAD_SHA="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
@@ -117,12 +117,12 @@ else
     in_sec && /^## / { exit }
     in_sec { print }
   ' "$CHANGELOG")"
-  if ! printf '%s\n' "$NOTES_BODY" | grep -q '[^[:space:]]'; then
+  if ! grep -q '[^[:space:]]' <<< "$NOTES_BODY"; then
     echo "[docs-sync] FAIL: CHANGELOG.md section for v${ANDROID_VER} is empty" >&2
     fail=1
   fi
   for internal_note in "ship-queue" ".tree-guard.conf" "ship-steps.sh" "deploy-release.sh"; do
-    if printf '%s\n' "$NOTES_BODY" | grep -Fq "$internal_note"; then
+    if grep -Fq "$internal_note" <<< "$NOTES_BODY"; then
       echo "[docs-sync] FAIL: internal shipping tooling must not appear in CHANGELOG.md v${ANDROID_VER} release notes: $internal_note" >&2
       fail=1
     fi
