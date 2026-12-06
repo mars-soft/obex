@@ -148,10 +148,24 @@ func TestSequentialBrokerAuthQueueAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := NewServer(store, auth, reg, "127.0.0.1:9443", "deadbeef")
+	tok, err := srv.EnableLocalAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
 	ts := httptest.NewServer(srv.LocalHandler())
 	defer ts.Close()
 
-	resp, err := http.Post(ts.URL+"/api/v1/swap", "application/json", bytes.NewReader([]byte(`{"profile":"pq-hybrid-2026","dryRun":false,"async":true}`)))
+	postLocal := func(path string, body []byte) (*http.Response, error) {
+		req, err := http.NewRequest(http.MethodPost, ts.URL+path, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Obex-Local-Token", tok)
+		return http.DefaultClient.Do(req)
+	}
+
+	resp, err := postLocal("/api/v1/swap", []byte(`{"profile":"pq-hybrid-2026","dryRun":false,"async":true}`))
 	if err != nil || resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("async swap start failed: status=%v err=%v", resp.StatusCode, err)
 	}
@@ -167,7 +181,7 @@ func TestSequentialBrokerAuthQueueAndRetry(t *testing.T) {
 		t.Fatalf("expected already-authorized host-ssh item to succeed first, got succeeded=%d", snap1.Succeeded)
 	}
 
-	r1, err := http.Post(ts.URL+"/api/v1/jobs/"+started.ID+"/auth", "application/json", bytes.NewReader([]byte(`{"connector":"cloudflare","token":"cf-secret-token"}`)))
+	r1, err := postLocal("/api/v1/jobs/"+started.ID+"/auth", []byte(`{"connector":"cloudflare","token":"cf-secret-token"}`))
 	if err != nil || r1.StatusCode != http.StatusOK {
 		t.Fatalf("cloudflare auth submit failed: status=%v err=%v", r1.StatusCode, err)
 	}
@@ -181,7 +195,7 @@ func TestSequentialBrokerAuthQueueAndRetry(t *testing.T) {
 		t.Fatalf("expected cloudflare's 2 items to finish before prompting github (total 3), got %d", snap2.Succeeded)
 	}
 
-	r2, err := http.Post(ts.URL+"/api/v1/jobs/"+started.ID+"/auth", "application/json", bytes.NewReader([]byte(`{"connector":"github","token":"gh-secret-token"}`)))
+	r2, err := postLocal("/api/v1/jobs/"+started.ID+"/auth", []byte(`{"connector":"github","token":"gh-secret-token"}`))
 	if err != nil || r2.StatusCode != http.StatusOK {
 		t.Fatalf("github auth submit failed: status=%v err=%v", r2.StatusCode, err)
 	}
@@ -219,11 +233,25 @@ func TestRateLimitBackoffAndJobCancel(t *testing.T) {
 	reg.Register(rl)
 	auth, _ := OpenDeviceAuth(dir)
 	srv := NewServer(store, auth, reg, "127.0.0.1:9443", "deadbeef")
+	tok, err := srv.EnableLocalAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv.jobs.baseBackoff = 15 * time.Millisecond
 	ts := httptest.NewServer(srv.LocalHandler())
 	defer ts.Close()
 
-	resp, err := http.Post(ts.URL+"/api/v1/swap", "application/json", bytes.NewReader([]byte(`{"profile":"pq-hybrid-2026","dryRun":false}`)))
+	postLocal := func(path string, body []byte) (*http.Response, error) {
+		req, err := http.NewRequest(http.MethodPost, ts.URL+path, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Obex-Local-Token", tok)
+		return http.DefaultClient.Do(req)
+	}
+
+	resp, err := postLocal("/api/v1/swap", []byte(`{"profile":"pq-hybrid-2026","dryRun":false}`))
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("rate-limited swap failed: status=%v err=%v", resp.StatusCode, err)
 	}
@@ -236,7 +264,7 @@ func TestRateLimitBackoffAndJobCancel(t *testing.T) {
 	_, _ = store.UpsertAssets([]inventory.Asset{
 		{ID: "slow-1", Name: "Hung Key", Scope: "broker:github", Slot: "sign.ssh", CurrentAlg: "RSA-2048", Readiness: inventory.ReadinessAPIRotate, Connector: "github"},
 	})
-	rStart, err := http.Post(ts.URL+"/api/v1/swap", "application/json", bytes.NewReader([]byte(`{"profile":"pq-hybrid-2026","dryRun":false,"async":true,"assetIds":["slow-1"]}`)))
+	rStart, err := postLocal("/api/v1/swap", []byte(`{"profile":"pq-hybrid-2026","dryRun":false,"async":true,"assetIds":["slow-1"]}`))
 	if err != nil || rStart.StatusCode != http.StatusAccepted {
 		t.Fatalf("slow swap start failed: %v", err)
 	}
@@ -244,7 +272,7 @@ func TestRateLimitBackoffAndJobCancel(t *testing.T) {
 	_ = json.NewDecoder(rStart.Body).Decode(&slowJob)
 	rStart.Body.Close()
 
-	rCancel, err := http.Post(ts.URL+"/api/v1/jobs/"+slowJob.ID+"/cancel", "application/json", nil)
+	rCancel, err := postLocal("/api/v1/jobs/"+slowJob.ID+"/cancel", nil)
 	if err != nil || rCancel.StatusCode != http.StatusOK {
 		t.Fatalf("cancel failed: status=%v err=%v", rCancel.StatusCode, err)
 	}

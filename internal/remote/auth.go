@@ -114,6 +114,7 @@ func OpenDeviceAuth(stateDir string) (*DeviceAuth, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
+	a.pruneStoredTickets()
 	return a, nil
 }
 
@@ -169,16 +170,22 @@ func (a *DeviceAuth) CompletePairingWithProof(tokenID, tokenProof, deviceID, nam
 			matched = k
 		}
 	}
-	if matched == "" {
-		return EnrolledDevice{}, errors.New("obex: invalid or expired pairing token")
+	var macKey []byte
+	if matched != "" {
+		macKey = DeriveDeviceMACKey(matched, deviceID)
+		wantProof := ComputePairingProof(macKey, deviceID, DeviceAlgHS256, "", tlsEkmHex)
+		if subtle.ConstantTimeCompare([]byte(tokenProof), []byte(wantProof)) != 1 {
+			clear(macKey)
+			return EnrolledDevice{}, errors.New("obex: invalid pairing token proof")
+		}
+		delete(a.tickets, matched)
+	} else {
+		var err error
+		macKey, err = a.consumeStoredTicketLocked(wantID, deviceID, tokenProof, tlsEkmHex, now)
+		if err != nil {
+			return EnrolledDevice{}, err
+		}
 	}
-	macKey := DeriveDeviceMACKey(matched, deviceID)
-	wantProof := ComputePairingProof(macKey, deviceID, DeviceAlgHS256, "", tlsEkmHex)
-	if subtle.ConstantTimeCompare([]byte(tokenProof), []byte(wantProof)) != 1 {
-		clear(macKey)
-		return EnrolledDevice{}, errors.New("obex: invalid pairing token proof")
-	}
-	delete(a.tickets, matched)
 	dev := EnrolledDevice{
 		ID:         deviceID,
 		Name:       name,
@@ -320,10 +327,5 @@ func (a *DeviceAuth) saveDevicesLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(a.stateDir, "devices.json.tmp")
-	dst := filepath.Join(a.stateDir, "devices.json")
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, dst)
+	return writeFileAtomic0600(a.stateDir, "devices.json", raw)
 }

@@ -167,10 +167,32 @@ func TestTargetedAssetAndScopeSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := NewServer(store, auth, connectors.NewDefaultRegistry(), "127.0.0.1:9443", "deadbeef")
+	tok, err := srv.EnableLocalAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
 	ts := httptest.NewServer(srv.LocalHandler())
 	defer ts.Close()
 
-	resp, err := http.Post(ts.URL+"/api/v1/swap", "application/json", bytes.NewReader([]byte(`{"profile":"pq-hybrid-2026","dryRun":true,"assetIds":["a-host-1"]}`)))
+	doLocal := func(method, path string, body []byte) (*http.Response, error) {
+		var rdr *bytes.Reader
+		if body != nil {
+			rdr = bytes.NewReader(body)
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req, err := http.NewRequest(method, ts.URL+path, rdr)
+		if err != nil {
+			return nil, err
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("X-Obex-Local-Token", tok)
+		return http.DefaultClient.Do(req)
+	}
+
+	resp, err := doLocal(http.MethodPost, "/api/v1/swap", []byte(`{"profile":"pq-hybrid-2026","dryRun":true,"assetIds":["a-host-1"]}`))
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("single-asset swap failed: status=%v err=%v", resp.StatusCode, err)
 	}
@@ -186,7 +208,7 @@ func TestTargetedAssetAndScopeSwap(t *testing.T) {
 		t.Fatalf("expected only a-host-1 rotated, got %+v", rep)
 	}
 
-	resp2, err := http.Post(ts.URL+"/api/v1/swap", "application/json", bytes.NewReader([]byte(`{"profile":"pq-hybrid-2026","dryRun":true,"scopes":["host:"]}`)))
+	resp2, err := doLocal(http.MethodPost, "/api/v1/swap", []byte(`{"profile":"pq-hybrid-2026","dryRun":true,"scopes":["host:"]}`))
 	if err != nil || resp2.StatusCode != http.StatusOK {
 		t.Fatalf("scope swap failed: status=%v err=%v", resp2.StatusCode, err)
 	}
@@ -199,7 +221,7 @@ func TestTargetedAssetAndScopeSwap(t *testing.T) {
 		t.Fatalf("expected 2 host assets in host: scope, got %d", rep2.Succeeded)
 	}
 
-	stResp, err := http.Get(ts.URL + "/api/v1/state")
+	stResp, err := doLocal(http.MethodGet, "/api/v1/state", nil)
 	if err != nil || stResp.StatusCode != http.StatusOK {
 		t.Fatalf("state failed: %v", err)
 	}
@@ -226,12 +248,17 @@ func TestLocalCSRFOriginGuardAndDeviceRevokeDisconnectsStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := NewServer(store, auth, connectors.NewDefaultRegistry(), "127.0.0.1:9443", "deadbeef")
+	tok, err := srv.EnableLocalAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
 	ts := httptest.NewServer(srv.LocalHandler())
 	defer ts.Close()
 
 	badOrigin, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/clipboard", bytes.NewReader([]byte(`{"text":"x"}`)))
 	badOrigin.Header.Set("Content-Type", "application/json")
 	badOrigin.Header.Set("Origin", "https://evil.example")
+	badOrigin.Header.Set("X-Obex-Local-Token", tok)
 	resp, err := http.DefaultClient.Do(badOrigin)
 	if err != nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 for cross-origin POST, got status=%v err=%v", resp.StatusCode, err)
@@ -240,6 +267,7 @@ func TestLocalCSRFOriginGuardAndDeviceRevokeDisconnectsStream(t *testing.T) {
 
 	badCT, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/clipboard", bytes.NewReader([]byte(`{"text":"x"}`)))
 	badCT.Header.Set("Content-Type", "text/plain")
+	badCT.Header.Set("X-Obex-Local-Token", tok)
 	resp2, err := http.DefaultClient.Do(badCT)
 	if err != nil || resp2.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 for text/plain POST, got status=%v err=%v", resp2.StatusCode, err)
@@ -250,6 +278,7 @@ func TestLocalCSRFOriginGuardAndDeviceRevokeDisconnectsStream(t *testing.T) {
 	defer cancel()
 	revReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/devices/revoke", bytes.NewReader([]byte(`{"deviceId":"phone-revoked"}`)))
 	revReq.Header.Set("Content-Type", "application/json")
+	revReq.Header.Set("X-Obex-Local-Token", tok)
 	revResp, err := http.DefaultClient.Do(revReq)
 	if err != nil || revResp.StatusCode != http.StatusOK {
 		t.Fatalf("revoke failed: status=%v err=%v", revResp.StatusCode, err)
@@ -267,6 +296,7 @@ func TestLocalCSRFOriginGuardAndDeviceRevokeDisconnectsStream(t *testing.T) {
 	// C2: local HTTP handler must forbid non-device playbook approval
 	appReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/playbooks/approve", bytes.NewReader([]byte(`{"id":"demo","sha256":"abc"}`)))
 	appReq.Header.Set("Content-Type", "application/json")
+	appReq.Header.Set("X-Obex-Local-Token", tok)
 	appResp, err := http.DefaultClient.Do(appReq)
 	if err != nil || appResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 for local playbook approval, got status=%v err=%v", appResp.StatusCode, err)

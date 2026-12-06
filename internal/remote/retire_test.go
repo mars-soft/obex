@@ -78,6 +78,10 @@ func TestAPISwapGraceImmediateAndRetireEndpoint(t *testing.T) {
 	}
 
 	srv := NewServer(store, auth, connectors.NewDefaultRegistry(), "127.0.0.1:9443", "deadbeef")
+	tok, err := srv.EnableLocalAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
 	handler := srv.LocalHandler()
 
 	postJSON := func(path string, payload any) *httptest.ResponseRecorder {
@@ -85,6 +89,7 @@ func TestAPISwapGraceImmediateAndRetireEndpoint(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1"+path, bytes.NewReader(b))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.Header.Set("X-Obex-Local-Token", tok)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
 		return w
@@ -105,6 +110,7 @@ func TestAPISwapGraceImmediateAndRetireEndpoint(t *testing.T) {
 	malformedReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/swap", bytes.NewReader([]byte(`{"dryRun":"not-a-bool"}`)))
 	malformedReq.Header.Set("Content-Type", "application/json")
 	malformedReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	malformedReq.Header.Set("X-Obex-Local-Token", tok)
 	malformedW := httptest.NewRecorder()
 	handler.ServeHTTP(malformedW, malformedReq)
 	if malformedW.Code != http.StatusBadRequest {
@@ -112,6 +118,7 @@ func TestAPISwapGraceImmediateAndRetireEndpoint(t *testing.T) {
 	}
 
 	stReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/state", nil)
+	stReq.Header.Set("X-Obex-Local-Token", tok)
 	stW := httptest.NewRecorder()
 	handler.ServeHTTP(stW, stReq)
 	var live LiveState

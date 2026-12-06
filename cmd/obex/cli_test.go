@@ -150,3 +150,19 @@ func TestCLIScanPlanSwapAuditEndToEnd(t *testing.T) {
 		t.Fatalf("resolvedVersion returned empty string")
 	}
 }
+
+func TestServeRefusesNonLoopbackLocalAndRemovesLegacyTokenFile(t *testing.T) {
+	stateDir := t.TempDir()
+	legacyToken := filepath.Join(stateDir, "local-ui.token")
+	if err := os.WriteFile(legacyToken, []byte("stale-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := cmdServe(stateDir, []string{"-local", "0.0.0.0:8787", "-remote", "127.0.0.1:0"})
+	if err == nil || !strings.Contains(err.Error(), "non-loopback") {
+		t.Fatalf("expected cmdServe to reject non-loopback -local address, got err=%v", err)
+	}
+	if _, statErr := os.Stat(legacyToken); !os.IsNotExist(statErr) {
+		t.Fatalf("expected cmdServe to delete stale local-ui.token on startup, got err=%v", statErr)
+	}
+}
