@@ -26,7 +26,7 @@ assert_fails_matching() {
   if [ "$rc" -eq 0 ]; then
     fail "$desc (expected non-zero exit)"
   fi
-  if ! printf '%s\n' "$out" | grep -Fq "$expected"; then
+  if ! grep -Fq "$expected" <<< "$out"; then
     fail "$desc (expected output containing '$expected', got: $out)"
   fi
 }

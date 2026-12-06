@@ -452,7 +452,7 @@ run_publish() {
   fi
   live_assets="$(gh release view --repo "$gh_repo" "$version" --json assets -q '.assets[].name')"
   for asset in "${expected_assets[@]}" "SHA256SUMS"; do
-    if ! printf '%s\n' "$live_assets" | grep -Fxq "$asset"; then
+    if ! grep -Fxq "$asset" <<< "$live_assets"; then
       echo "error: published GitHub Release ${version} is missing asset: $asset" >&2
       exit 1
     fi
