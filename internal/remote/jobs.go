@@ -248,7 +248,24 @@ func (m *JobManager) SubmitAuth(jobID string, sub AuthSubmission) error {
 }
 
 func (m *JobManager) runJob(ctx context.Context, job *activeSwapJob, plan engine.SwapPlan, opts SwapOptions) {
+	var sessionPrev map[string]string
+	var jobAppliedEnv []struct{ k, prev string }
+	if m.tokens != nil {
+		sessionPrev = m.tokens.ApplySessionEnv()
+	}
+	var restoreOnce sync.Once
+	restoreJobEnv := func() {
+		restoreOnce.Do(func() {
+			if m.tokens != nil {
+				for i := len(jobAppliedEnv) - 1; i >= 0; i-- {
+					m.tokens.RestoreEnv(jobAppliedEnv[i].k, jobAppliedEnv[i].prev)
+				}
+				m.tokens.RestoreSessionEnv(sessionPrev)
+			}
+		})
+	}
 	defer func() {
+		restoreJobEnv()
 		m.mu.Lock()
 		if m.active == job {
 			m.active = nil
@@ -294,7 +311,7 @@ func (m *JobManager) runJob(ctx context.Context, job *activeSwapJob, plan engine
 	wg.Wait()
 
 	if interactiveAuth && len(blockedByBroker) > 0 && ctx.Err() == nil {
-		m.processAuthQueue(ctx, job, opts, &resultsMu, &results, &updatedAssets, &failedIDs, blockedByBroker, blockedErr)
+		m.processAuthQueue(ctx, job, opts, &resultsMu, &results, &updatedAssets, &failedIDs, blockedByBroker, blockedErr, &jobAppliedEnv)
 	}
 
 	if !dryRun && len(updatedAssets) > 0 {
@@ -323,6 +340,8 @@ func (m *JobManager) runJob(ctx context.Context, job *activeSwapJob, plan engine
 		Skipped:     skipped,
 		Results:     results,
 	}
+
+	restoreJobEnv()
 
 	m.mu.Lock()
 	if m.active == job {
@@ -363,6 +382,7 @@ func (m *JobManager) processAuthQueue(
 	failedIDs *[]string,
 	blockedByBroker map[string][]engine.PlanAction,
 	blockedErr map[string]string,
+	jobAppliedEnv *[]struct{ k, prev string },
 ) {
 	brokers := make([]string, 0, len(blockedByBroker))
 	for b := range blockedByBroker {
@@ -457,6 +477,7 @@ func (m *JobManager) processAuthQueue(
 			if sub.Token != "" && spec.EnvVar != "" && m.tokens != nil {
 				if grew {
 					_ = m.tokens.Set(spec.EnvVar, sub.Token)
+					*jobAppliedEnv = append(*jobAppliedEnv, struct{ k, prev string }{spec.EnvVar, prevEnv})
 				} else {
 					m.tokens.RestoreEnv(spec.EnvVar, prevEnv)
 				}

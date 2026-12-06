@@ -151,3 +151,45 @@ test("SigningKeyring rejects algorithm and key-type confusion on sign and verify
     assert.throws(() => kr.verify(forged), tc.pattern);
   }
 });
+
+test("SDK supports chacha20-poly1305, enforces retireAfter, and blocks prototype/colon kids and malformed headers", () => {
+  const chachaKey = generateAEADKey("chacha20-poly1305");
+  const gcmKey = generateAEADKey("aes-256-gcm");
+  assert.throws(() => new AEADKeyring({ active: "bad:kid", keys: { "bad:kid": gcmKey } }), /invalid key id/);
+
+  const aead = new AEADKeyring({
+    active: "c1",
+    keys: {
+      c1: chachaKey,
+      retired: { ...gcmKey, retireAfter: "2020-01-01T00:00:00Z" },
+    },
+  });
+  const sealed = aead.seal("chacha-secret", "aad-ctx");
+  const opened = aead.open(sealed, "aad-ctx");
+  assert.equal(opened.alg, "chacha20-poly1305");
+  assert.equal(opened.plaintext.toString("utf8"), "chacha-secret");
+  assert.throws(() => aead.open("v1:aes-256-gcm:toString:AAAAAAAAAAAAAAAA:AAAA:AAAAAAAAAAAAAAAAAAAAAA"), /unknown key id/);
+
+  const oldGcmEnv = new AEADKeyring({ active: "retired", keys: { retired: gcmKey } }).seal("old", "aad");
+  assert.throws(() => aead.open(oldGcmEnv, "aad"), /key has retired/);
+
+  const sActive = generateSigningKey("HS256");
+  const sOld = generateSigningKey("HS256");
+  const oldTok = new SigningKeyring({ active: "s-old", keys: { "s-old": sOld } }).sign('{"sub":"old"}');
+  const signKr = new SigningKeyring({
+    active: "s-active",
+    keys: {
+      "s-active": sActive,
+      "s-old": { ...sOld, retireAfter: "2020-01-01T00:00:00Z" },
+    },
+  });
+  assert.throws(() => signKr.verify(oldTok), /key has retired/);
+  assert.throws(
+    () => signKr.verify(`${Buffer.from("null").toString("base64url")}.e30.abc`),
+    /invalid signed token/
+  );
+  assert.throws(
+    () => signKr.verify(`${Buffer.from(JSON.stringify({ alg: "HS256", kid: "constructor" })).toString("base64url")}.e30.abc`),
+    /unknown key id/
+  );
+});

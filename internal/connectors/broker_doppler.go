@@ -30,11 +30,11 @@ func (c *DopplerConnector) Stage(ctx context.Context, req SwapRequest) (PhaseRes
 	if secretName == "" {
 		secretName = req.Asset.Name
 	}
-	if project == "" || cfg == "" {
+	if project == "" || cfg == "" || strings.HasPrefix(project, "-") || strings.HasPrefix(cfg, "-") || strings.HasPrefix(secretName, "-") {
 		return PhaseResult{}, &ConnectorError{
 			Kind:      ErrPermanent,
 			Connector: "doppler",
-			Err:       fmt.Errorf("obex: doppler connector requires metadata.dopplerProject and metadata.dopplerConfig"),
+			Err:       fmt.Errorf("obex: doppler connector requires valid metadata.dopplerProject, dopplerConfig, and secret name"),
 		}
 	}
 	if req.DryRun {
@@ -214,8 +214,8 @@ func RetireDueDoppler(ctx context.Context, asset inventory.Asset, now time.Time,
 	if secret == "" {
 		secret = asset.Name
 	}
-	if project == "" || cfg == "" {
-		return RetireOutcome{}, fmt.Errorf("obex: doppler asset %s missing dopplerProject/dopplerConfig", asset.ID)
+	if project == "" || cfg == "" || strings.HasPrefix(project, "-") || strings.HasPrefix(cfg, "-") || strings.HasPrefix(secret, "-") {
+		return RetireOutcome{}, fmt.Errorf("obex: doppler asset %s missing or invalid dopplerProject/dopplerConfig", asset.ID)
 	}
 	if _, err := exec.LookPath("doppler"); err != nil {
 		return RetireOutcome{}, fmt.Errorf("obex: doppler cli not found")
@@ -272,7 +272,11 @@ func (c *DopplerConnector) Rollback(_ context.Context, _ SwapRequest, _ PhaseRes
 }
 
 func dopplerSet(ctx context.Context, project, cfg, name, val string) error {
-	cmd := exec.CommandContext(ctx, "doppler", "secrets", "set", "--project", project, "--config", cfg, name+"="+val)
+	if strings.HasPrefix(project, "-") || strings.HasPrefix(cfg, "-") || strings.HasPrefix(name, "-") {
+		return fmt.Errorf("obex: invalid doppler identifier")
+	}
+	cmd := exec.CommandContext(ctx, "doppler", "secrets", "set", name, "--project", project, "--config", cfg, "--silent")
+	cmd.Stdin = strings.NewReader(val)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("obex: doppler set %s failed: %s", name, string(out))
 	}

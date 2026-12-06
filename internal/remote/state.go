@@ -61,10 +61,13 @@ func (s *Server) buildLiveState() (LiveState, error) {
 	if err != nil {
 		return LiveState{}, err
 	}
+	if sandboxRoots := s.getSandboxRepos(); len(sandboxRoots) > 0 {
+		snap.Assets = filterAssetsWithinSandbox(snap.Assets, sandboxRoots)
+	}
 	profName := s.currentProfile()
-	prof, err := profile.Resolve(profName)
+	prof, err := profile.ResolveBuiltin(profName)
 	if err != nil {
-		prof, _ = profile.Resolve("pq-hybrid-2026")
+		prof, _ = profile.ResolveBuiltin("pq-hybrid-2026")
 		profName = prof.Name
 	}
 	fullPlan := engine.BuildPlan(snap.Assets, prof, false)

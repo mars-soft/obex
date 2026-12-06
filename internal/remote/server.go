@@ -31,6 +31,9 @@ type Server struct {
 	auditVerified   bool
 	lastReport      *engine.ExecutionReport
 	sandboxRepos    []string
+	localBindHost   string
+	localToken      string
+	localSession    string
 }
 
 func NewServer(store *inventory.Store, auth *DeviceAuth, reg *connectors.Registry, hostAddr, tlsPinHex string) *Server {
@@ -88,7 +91,7 @@ func (s *Server) LocalHandler() http.Handler {
 	mux := http.NewServeMux()
 	s.registerAPI(mux, false)
 	mux.Handle("/", webui.Handler())
-	return mux
+	return s.wrapLocalHandler(mux)
 }
 
 func (s *Server) RemoteHandler() http.Handler {
@@ -104,7 +107,7 @@ func (s *Server) currentProfile() string {
 }
 
 func (s *Server) setProfile(name string) error {
-	if _, err := profile.Resolve(name); err != nil {
+	if _, err := profile.ResolveBuiltin(name); err != nil {
 		return err
 	}
 	s.stateMu.Lock()
@@ -146,9 +149,9 @@ func (s *Server) registerAPI(mux *http.ServeMux, requireDeviceAuth bool) {
 	})
 
 	mux.HandleFunc("POST /api/v1/auth/challenge", func(w http.ResponseWriter, _ *http.Request) {
-		nonce, exp, err := s.auth.IssueChallenge()
+		nonce, exp, err := s.auth.IssueUnauthenticatedChallenge()
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeErr(w, http.StatusTooManyRequests, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"nonce": nonce, "expiresAt": exp})
@@ -177,9 +180,9 @@ func (s *Server) registerAPI(mux *http.ServeMux, requireDeviceAuth bool) {
 		writeJSON(w, http.StatusOK, profile.BuiltinProfiles())
 	})
 
-	mux.HandleFunc("GET /api/v1/devices", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/v1/devices", s.guard(requireDeviceAuth, "devices", func(w http.ResponseWriter, _ *http.Request, _ string, _ []byte) {
 		writeJSON(w, http.StatusOK, s.auth.ListDevices())
-	})
+	}))
 
 	mux.HandleFunc("GET /api/v1/state", s.guard(requireDeviceAuth, "state", func(w http.ResponseWriter, _ *http.Request, _ string, _ []byte) {
 		st, err := s.buildLiveState()
@@ -276,6 +279,9 @@ func (s *Server) registerAPI(mux *http.ServeMux, requireDeviceAuth bool) {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		if sandboxRoots := s.getSandboxRepos(); len(sandboxRoots) > 0 {
+			snap.Assets = filterAssetsWithinSandbox(snap.Assets, sandboxRoots)
+		}
 		writeJSON(w, http.StatusOK, snap)
 	}))
 
@@ -349,7 +355,11 @@ func (s *Server) guard(requireDeviceAuth bool, action string, next func(http.Res
 			devID := strings.TrimSpace(r.Header.Get("X-Obex-Device"))
 			nonce := strings.TrimSpace(r.Header.Get("X-Obex-Nonce"))
 			macHdr := strings.TrimSpace(r.Header.Get("X-Obex-Mac"))
-			dev, err := s.auth.VerifySignedRequest(devID, nonce, action, body, macHdr)
+			reqPath := r.URL.RequestURI()
+			if reqPath == "" {
+				reqPath = r.URL.Path
+			}
+			dev, err := s.auth.VerifySignedRequest(devID, nonce, r.Method, reqPath, action, body, macHdr)
 			if err != nil {
 				writeErr(w, http.StatusUnauthorized, err.Error())
 				return

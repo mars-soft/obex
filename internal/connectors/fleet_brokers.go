@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"strings"
 )
 
 type GitHubConnector struct{}
@@ -17,11 +18,11 @@ func (c *GitHubConnector) Stage(ctx context.Context, req SwapRequest) (PhaseResu
 	if _, err := exec.LookPath("gh"); err != nil {
 		return PhaseResult{}, fmt.Errorf("obex: gh CLI not found")
 	}
-	pubPath := req.Asset.Metadata["stagedPubPath"]
-	if pubPath == "" {
-		return PhaseResult{}, fmt.Errorf("obex: github connector requires metadata.stagedPubPath")
+	pubPath := strings.TrimSpace(req.Asset.Metadata["stagedPubPath"])
+	if pubPath == "" || strings.HasPrefix(pubPath, "-") {
+		return PhaseResult{}, fmt.Errorf("obex: github connector requires valid metadata.stagedPubPath")
 	}
-	cmd := exec.CommandContext(ctx, "gh", "ssh-key", "add", pubPath, "--title", "obex-"+req.NewKeyID)
+	cmd := exec.CommandContext(ctx, "gh", "ssh-key", "add", "--title", "obex-"+req.NewKeyID, "--", pubPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return PhaseResult{}, fmt.Errorf("obex: gh ssh-key add failed: %s", string(out))
 	}
@@ -46,9 +47,12 @@ func (c *GitHubConnector) Retire(ctx context.Context, req SwapRequest, _ PhaseRe
 	if req.DryRun {
 		return PhaseResult{Detail: "dry-run retire superseded GitHub key"}, nil
 	}
-	oldID := req.Asset.Metadata["githubKeyId"]
+	oldID := strings.TrimSpace(req.Asset.Metadata["githubKeyId"])
 	if oldID != "" {
-		if out, err := exec.CommandContext(ctx, "gh", "ssh-key", "delete", oldID, "--yes").CombinedOutput(); err != nil {
+		if strings.HasPrefix(oldID, "-") {
+			return PhaseResult{}, fmt.Errorf("obex: invalid githubKeyId")
+		}
+		if out, err := exec.CommandContext(ctx, "gh", "ssh-key", "delete", "--yes", "--", oldID).CombinedOutput(); err != nil {
 			return PhaseResult{}, fmt.Errorf("obex: gh ssh-key delete failed: %s", string(out))
 		}
 	}
@@ -68,9 +72,9 @@ func (c *HetznerConnector) Stage(ctx context.Context, req SwapRequest) (PhaseRes
 	if _, err := exec.LookPath("hcloud"); err != nil {
 		return PhaseResult{}, fmt.Errorf("obex: hcloud CLI not found")
 	}
-	pubPath := req.Asset.Metadata["stagedPubPath"]
-	if pubPath == "" {
-		return PhaseResult{}, fmt.Errorf("obex: hetzner connector requires metadata.stagedPubPath")
+	pubPath := strings.TrimSpace(req.Asset.Metadata["stagedPubPath"])
+	if pubPath == "" || strings.HasPrefix(pubPath, "-") {
+		return PhaseResult{}, fmt.Errorf("obex: hetzner connector requires valid metadata.stagedPubPath")
 	}
 	cmd := exec.CommandContext(ctx, "hcloud", "ssh-key", "create", "--name", "obex-"+req.NewKeyID, "--public-key-from-file", pubPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -97,8 +101,11 @@ func (c *HetznerConnector) Retire(ctx context.Context, req SwapRequest, _ PhaseR
 	if req.DryRun {
 		return PhaseResult{Detail: "dry-run retire superseded Hetzner Cloud key"}, nil
 	}
-	if oldName := req.Asset.Metadata["hcloudKeyName"]; oldName != "" {
-		if out, err := exec.CommandContext(ctx, "hcloud", "ssh-key", "delete", oldName).CombinedOutput(); err != nil {
+	if oldName := strings.TrimSpace(req.Asset.Metadata["hcloudKeyName"]); oldName != "" {
+		if strings.HasPrefix(oldName, "-") {
+			return PhaseResult{}, fmt.Errorf("obex: invalid hcloudKeyName")
+		}
+		if out, err := exec.CommandContext(ctx, "hcloud", "ssh-key", "delete", "--", oldName).CombinedOutput(); err != nil {
 			return PhaseResult{}, fmt.Errorf("obex: hcloud ssh-key delete failed: %s", string(out))
 		}
 	}

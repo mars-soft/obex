@@ -97,6 +97,22 @@ object PlaybookDetailSheet {
             val stepViews = linkedMapOf<String, TextView>()
             val scroll = ObexTheme.boundedScrollView(activity, 0.42f)
             val stepsCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            pb.optJSONObject("vars")?.let { varsObj ->
+                val keys = varsObj.keys().asSequence().toList().sorted()
+                if (keys.isNotEmpty()) {
+                    val lines = "Vars:\n" + keys.joinToString("\n") { k ->
+                        "${cleanDisplay(k)} = ${cleanDisplay(varsObj.optString(k))}"
+                    }
+                    stepsCol.addView(TextView(activity).apply {
+                        text = lines
+                        setTextColor(ObexTheme.inkDim)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                        typeface = ObexTheme.fontMono
+                        setPadding(d(10), d(8), d(10), d(8))
+                        background = ObexTheme.roundedBg(activity, ObexTheme.surfaceMuted, 8)
+                    }, ObexTheme.lpMatch(bottom = d(8)))
+                }
+            }
             val steps = pb.optJSONArray("steps") ?: JSONArray()
             for (i in 0 until steps.length()) {
                 val st = steps.optJSONObject(i) ?: continue
@@ -118,6 +134,15 @@ object PlaybookDetailSheet {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setPadding(0, d(3), 0, 0)
                 })
+                stepTechnicalSummary(st)?.let { tech ->
+                    row.addView(TextView(activity).apply {
+                        text = tech
+                        setTextColor(ObexTheme.inkMute)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                        typeface = ObexTheme.fontMono
+                        setPadding(0, d(4), 0, 0)
+                    })
+                }
                 st.optJSONArray("checklist")?.let { cl ->
                     for (c in 0 until cl.length()) {
                         val line = cl.optString(c)
@@ -353,6 +378,59 @@ object PlaybookDetailSheet {
             }
             box.addView(testBtn, ObexTheme.lpMatch())
         }.show()
+    }
+
+    private fun cleanDisplay(raw: String): String =
+        raw.replace(Regex("[\\u061C\\u180E\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]"), "")
+            .replace(Regex("[\\x00-\\x1f\\x7f-\\x9f]"), " ")
+            .trim()
+
+    private fun stepTechnicalSummary(st: JSONObject): String? {
+        val action = st.optString("action")
+        val lines = mutableListOf<String>()
+        when (action) {
+            "http.request", "aws.sigv4" -> {
+                val method = cleanDisplay(st.optString("method", "POST"))
+                val url = cleanDisplay(st.optString("url"))
+                if (url.isNotEmpty()) lines.add("$method $url")
+                val cred = cleanDisplay(st.optString("credentialRef"))
+                val awsSvc = cleanDisplay(st.optString("awsService"))
+                val awsReg = cleanDisplay(st.optString("awsRegion"))
+                if (cred.isNotEmpty()) {
+                    val awsInfo = if (awsSvc.isNotEmpty()) "  ·  aws:$awsSvc${if (awsReg.isNotEmpty()) "/$awsReg" else ""}" else ""
+                    lines.add("token: $cred$awsInfo")
+                }
+                st.optJSONObject("headers")?.let { hdrs ->
+                    val hKeys = hdrs.keys().asSequence().toList().sorted()
+                    if (hKeys.isNotEmpty()) {
+                        lines.add("headers: " + hKeys.joinToString(", ") { k -> "${cleanDisplay(k)}=${cleanDisplay(hdrs.optString(k))}" })
+                    }
+                }
+                val body = cleanDisplay(st.optString("body"))
+                if (body.isNotEmpty()) {
+                    lines.add("body: $body")
+                }
+                val dryUrl = cleanDisplay(st.optString("dryRunUrl"))
+                if (dryUrl.isNotEmpty()) {
+                    val dryMethod = cleanDisplay(st.optString("dryRunMethod").ifBlank { "GET" })
+                    lines.add("dryRun: $dryMethod $dryUrl")
+                }
+            }
+            "host.command" -> {
+                st.optJSONArray("command")?.let { arr ->
+                    val args = (0 until arr.length()).map { idx ->
+                        val escaped = cleanDisplay(arr.optString(idx)).replace("\\", "\\\\").replace("\"", "\\\"")
+                        "\"$escaped\""
+                    }
+                    if (args.isNotEmpty()) lines.add("cmd: ${args.joinToString(" ")}")
+                }
+            }
+            "portal.checklist" -> {
+                val purl = cleanDisplay(st.optString("portalUrl"))
+                if (purl.isNotEmpty()) lines.add(purl)
+            }
+        }
+        return lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
     private fun plainStepDescription(st: JSONObject): String {

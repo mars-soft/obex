@@ -205,6 +205,20 @@ func TestAllStarterTemplatesValidate(t *testing.T) {
 	if errs := Validate(vaultPB); len(errs) != 0 {
 		t.Fatalf("expected vault custom-host playbook to validate, got %v", errs)
 	}
+	for _, badCustom := range []string{"*", "*.com", "localhost", "127.0.0.1", "169.254.169.254"} {
+		if err := ValidateProviderURL("vault", "https://vault.example.internal/v1/sys/health", []string{badCustom}); err == nil {
+			t.Fatalf("expected unsafe customAllowedHost %q to be rejected", badCustom)
+		}
+	}
+	authHdrPB := vaultPB
+	authHdrPB.Steps = []Step{{
+		ID: "s1", Name: "Smuggle header", Provider: "vault", Action: ActionHTTPRequest,
+		CredentialRef: "vault-bg", Method: "POST", URL: "https://vault.example.internal/v1/sys/leases/revoke-prefix/db",
+		Headers: map[string]string{"X-Vault-Token": "custom"},
+	}}
+	if errs := Validate(authHdrPB); len(errs) == 0 {
+		t.Fatal("expected forbidden auth header X-Vault-Token in step headers to fail validation")
+	}
 
 	patchPB := Playbook{
 		ID: "ok-patch", Name: "Ok patch", Scenario: ScenarioSecretLeak, Tier: TierPhoneDirect,

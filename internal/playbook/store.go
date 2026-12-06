@@ -18,8 +18,17 @@ var (
 	validPlaybookID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,63}$`)
 	templateExprRe  = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}`)
 	placeholderRe   = regexp.MustCompile(`(REPLACE_[A-Z0-9_]+|CHANGEME|TODO_[A-Z0-9_]+|<[A-Z0-9_-]{3,}>)`)
-	embeddedSecret  = regexp.MustCompile(`(?i)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|dp\.st\.[A-Za-z0-9._-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|tskey-[a-z]+-[A-Za-z0-9-]{10,}|sk_live_[A-Za-z0-9]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,}|ops_[A-Za-z0-9+/=]{24,})`)
+	embeddedSecret  = regexp.MustCompile(`(?i)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|AGE-SECRET-KEY(-PQ)?-1[A-Z0-9]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|dp\.(?:st|pt|ct|sa)\.[A-Za-z0-9._-]{16,}|dop_v1_[a-f0-9]{32,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|tskey-[a-z]+-[A-Za-z0-9-]{10,}|sk_live_[A-Za-z0-9]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,}|ops_[A-Za-z0-9+/=]{24,}|rnd_[A-Za-z0-9]{20,}|sbp_[a-f0-9]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|re_[A-Za-z0-9_]{20,})`)
 )
+
+func isForbiddenStepHeader(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "authorization", "proxy-authorization", "cookie", "x-vault-token", "private-token", "x-api-key", "x-amz-security-token":
+		return true
+	default:
+		return false
+	}
+}
 
 type Store struct {
 	mu      sync.Mutex
@@ -117,6 +126,11 @@ func Validate(pb Playbook) []string {
 			}
 			if st.Action == ActionAWSSigV4 && strings.TrimSpace(st.AWSService) == "" {
 				errs = append(errs, prefix+": awsService is required for aws.sigv4")
+			}
+			for hk := range st.Headers {
+				if isForbiddenStepHeader(hk) {
+					errs = append(errs, fmt.Sprintf("%s: header %q is forbidden; supply credentials via credentialRef", prefix, hk))
+				}
 			}
 			if prevRevoke, revoked := revokedCredStep[st.CredentialRef]; revoked {
 				errs = append(errs, fmt.Sprintf("%s: reuses credentialRef %q after step %q already revoked/rolled a token on that provider; move token revocation to the end", prefix, st.CredentialRef, prevRevoke))
@@ -241,6 +255,9 @@ func validateTemplateURL(provider, raw string, vars map[string]string) error {
 		}
 		if u.User != nil {
 			return errors.New("URL must not embed userinfo credentials")
+		}
+		if !IsSafeCustomHost(u.Hostname()) {
+			return fmt.Errorf("unsafe custom host %q in URL", u.Hostname())
 		}
 		return nil
 	}

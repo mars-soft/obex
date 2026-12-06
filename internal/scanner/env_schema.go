@@ -46,7 +46,8 @@ var (
 	flyAppNameRe         = regexp.MustCompile(`(?m)^\s*app\s*=\s*["']([^"']+)["']`)
 	zodRegexMaxRe        = regexp.MustCompile(`\{0,(\d+)\}\$/`)
 	zodMinRe             = regexp.MustCompile(`\.min\((\d+)\)`)
-	snippetSecretLitRe   = regexp.MustCompile(`(?i)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|dp\.st\.[A-Za-z0-9._-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|tskey-[a-z]+-[A-Za-z0-9-]{10,}|sk_live_[A-Za-z0-9]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,}|ops_[A-Za-z0-9+/=]{24,})`)
+	snippetPEMBlockRe    = regexp.MustCompile(`(?is)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
+	snippetSecretLitRe   = regexp.MustCompile(`(?i)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|AGE-SECRET-KEY(-PQ)?-1[A-Z0-9]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|dp\.(?:st|pt|ct|sa)\.[A-Za-z0-9._-]{16,}|dop_v1_[a-f0-9]{32,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|tskey-[a-z]+-[A-Za-z0-9-]{10,}|sk_live_[A-Za-z0-9]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,}|ops_[A-Za-z0-9+/=]{24,})`)
 	snippetAssignValRe   = regexp.MustCompile(`(?i)(\b[a-z0-9_]*(?:secret|token|key|password|passwd|pwd)[a-z0-9_]*\s*[:=]\s*)(["'])([^"']{12,})(["'])`)
 	snippetUnquotedValRe = regexp.MustCompile(`(?i)(\b[a-z0-9_]*(?:secret|token|key|password|passwd|pwd)[a-z0-9_]*\s*[:=]\s*)([A-Za-z0-9_./+=-]{16,})`)
 	snippetURLCredsRe    = regexp.MustCompile(`(://)([^:\s/@]+:[^@\s/]+)(@)`)
@@ -245,8 +246,23 @@ func readFileNoFollow(path string, maxBytes int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, maxBytes))
 }
 
+func redactPEMBlocksPreserveLines(s string) string {
+	return snippetPEMBlockRe.ReplaceAllStringFunc(s, func(block string) string {
+		n := strings.Count(block, "\n")
+		if n == 0 {
+			return "[REDACTED]"
+		}
+		parts := make([]string, n+1)
+		for i := range parts {
+			parts[i] = "[REDACTED]"
+		}
+		return strings.Join(parts, "\n")
+	})
+}
+
 func redactSnippetSecrets(s string) string {
-	out := snippetSecretLitRe.ReplaceAllString(s, "[REDACTED]")
+	out := redactPEMBlocksPreserveLines(s)
+	out = snippetSecretLitRe.ReplaceAllString(out, "[REDACTED]")
 	out = snippetURLCredsRe.ReplaceAllString(out, `${1}[REDACTED]${3}`)
 	out = snippetAssignValRe.ReplaceAllString(out, `${1}${2}[REDACTED]${4}`)
 	out = snippetUnquotedValRe.ReplaceAllString(out, `${1}[REDACTED]`)
@@ -421,7 +437,7 @@ func CollectEnvContext(repoDir, symbol string) []CodeSnippet {
 		if rerr != nil {
 			return nil
 		}
-		lines := strings.Split(string(raw), "\n")
+		lines := strings.Split(redactPEMBlocksPreserveLines(string(raw)), "\n")
 		for idx, ln := range lines {
 			if len(snippets) >= 6 {
 				return filepath.SkipAll

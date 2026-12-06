@@ -47,4 +47,13 @@ func TestCloudflareConnectorRejectsNonTLSAndMissingZoneOnDryRun(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected cloudflare to reject missing zoneId on dry run")
 	}
+
+	_, err = c.Stage(context.Background(), SwapRequest{
+		Asset:     inventory.Asset{Name: "CF_ZONE", Slot: "kex.tls", Metadata: map[string]string{"zoneId": "../accounts/123"}},
+		TargetAlg: "X25519MLKEM768",
+		DryRun:    true,
+	})
+	if err == nil {
+		t.Fatalf("expected cloudflare to reject path-traversal zoneId")
+	}
 }

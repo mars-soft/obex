@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"mime"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,8 +16,9 @@ import (
 )
 
 const (
-	maxActiveChallenges = 1024
-	DeviceAlgHS256      = "HS256"
+	maxActiveChallenges        = 1024
+	maxUnauthChallenges        = 512
+	DeviceAlgHS256             = "HS256"
 )
 
 type EnrolledDevice struct {
@@ -64,7 +63,8 @@ type pairingTicket struct {
 }
 
 type challengeRecord struct {
-	ExpiresAt time.Time
+	ExpiresAt     time.Time
+	Authenticated bool
 }
 
 type DeviceAuth struct {
@@ -202,6 +202,14 @@ func (a *DeviceAuth) ListDevices() []EnrolledDevice {
 }
 
 func (a *DeviceAuth) IssueChallenge() (string, time.Time, error) {
+	return a.issueChallenge(true)
+}
+
+func (a *DeviceAuth) IssueUnauthenticatedChallenge() (string, time.Time, error) {
+	return a.issueChallenge(false)
+}
+
+func (a *DeviceAuth) issueChallenge(authenticated bool) (string, time.Time, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return "", time.Time{}, err
@@ -210,15 +218,23 @@ func (a *DeviceAuth) IssueChallenge() (string, time.Time, error) {
 	now := time.Now().UTC()
 	exp := now.Add(60 * time.Second)
 	a.mu.Lock()
+	unauthCount := 0
 	for k, rec := range a.challenges {
 		if now.After(rec.ExpiresAt) {
 			delete(a.challenges, k)
+			continue
+		}
+		if !rec.Authenticated {
+			unauthCount++
 		}
 	}
-	if len(a.challenges) >= maxActiveChallenges {
+	if !authenticated && unauthCount >= maxUnauthChallenges {
 		var oldestKey string
 		var oldestExp time.Time
 		for k, rec := range a.challenges {
+			if rec.Authenticated {
+				continue
+			}
 			if oldestKey == "" || rec.ExpiresAt.Before(oldestExp) {
 				oldestKey = k
 				oldestExp = rec.ExpiresAt
@@ -228,12 +244,34 @@ func (a *DeviceAuth) IssueChallenge() (string, time.Time, error) {
 			delete(a.challenges, oldestKey)
 		}
 	}
-	a.challenges[nonce] = challengeRecord{ExpiresAt: exp}
+	if len(a.challenges) >= maxActiveChallenges {
+		var oldestUnauthKey, oldestAnyKey string
+		var oldestUnauthExp, oldestAnyExp time.Time
+		for k, rec := range a.challenges {
+			if oldestAnyKey == "" || rec.ExpiresAt.Before(oldestAnyExp) {
+				oldestAnyKey = k
+				oldestAnyExp = rec.ExpiresAt
+			}
+			if !rec.Authenticated && (oldestUnauthKey == "" || rec.ExpiresAt.Before(oldestUnauthExp)) {
+				oldestUnauthKey = k
+				oldestUnauthExp = rec.ExpiresAt
+			}
+		}
+		if oldestUnauthKey != "" {
+			delete(a.challenges, oldestUnauthKey)
+		} else if authenticated && oldestAnyKey != "" {
+			delete(a.challenges, oldestAnyKey)
+		} else {
+			a.mu.Unlock()
+			return "", time.Time{}, errors.New("obex: challenge capacity reached")
+		}
+	}
+	a.challenges[nonce] = challengeRecord{ExpiresAt: exp, Authenticated: authenticated}
 	a.mu.Unlock()
 	return nonce, exp, nil
 }
 
-func (a *DeviceAuth) VerifySignedRequest(deviceID, nonce, action string, body []byte, macB64 string) (EnrolledDevice, error) {
+func (a *DeviceAuth) VerifySignedRequest(deviceID, nonce, method, path, action string, body []byte, macB64 string) (EnrolledDevice, error) {
 	a.mu.Lock()
 	dev, ok := a.devices[deviceID]
 	ch, hasCh := a.challenges[nonce]
@@ -251,7 +289,7 @@ func (a *DeviceAuth) VerifySignedRequest(deviceID, nonce, action string, body []
 	if dev.Alg != DeviceAlgHS256 {
 		return EnrolledDevice{}, errors.New("obex: HS256 device auth required — re-pair device")
 	}
-	if err := verifyDeviceMAC(dev, CanonicalMACPayload(action, nonce, body), macB64); err != nil {
+	if err := verifyDeviceMAC(dev, CanonicalMACPayload(method, path, action, nonce, body), macB64); err != nil {
 		return EnrolledDevice{}, err
 	}
 	return dev, nil
@@ -288,28 +326,4 @@ func (a *DeviceAuth) saveDevicesLocked() error {
 		return err
 	}
 	return os.Rename(tmp, dst)
-}
-
-func validateLocalMutation(r *http.Request) error {
-	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
-		return nil
-	}
-	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
-		return errors.New("cross-site request blocked")
-	}
-	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
-		u, err := url.Parse(origin)
-		if err != nil || !strings.EqualFold(u.Host, r.Host) {
-			return errors.New("cross-origin request blocked")
-		}
-	}
-	ct := strings.TrimSpace(r.Header.Get("Content-Type"))
-	if ct == "" {
-		return errors.New("application/json Content-Type required")
-	}
-	mt, _, err := mime.ParseMediaType(ct)
-	if err != nil || !strings.EqualFold(mt, "application/json") {
-		return errors.New("application/json Content-Type required")
-	}
-	return nil
 }

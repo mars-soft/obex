@@ -78,8 +78,8 @@ final class DeviceAuthKeychain {
         return base64URLEncode(Data(tag))
     }
 
-    static func macCommand(macKey: Data, action: String, nonce: String, body: Data) -> String {
-        let canonical = Data("c2s-req:\(action):\(nonce):\(sha256Hex(body))".utf8)
+    static func macCommand(macKey: Data, method: String, path: String, action: String, nonce: String, body: Data) -> String {
+        let canonical = Data("c2s-req:\(method):\(path):\(action):\(nonce):\(sha256Hex(body))".utf8)
         let tag = HMAC<SHA256>.authenticationCode(for: canonical, using: SymmetricKey(data: macKey))
         return base64URLEncode(Data(tag))
     }

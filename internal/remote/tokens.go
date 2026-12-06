@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,25 +9,17 @@ import (
 
 type TokenStore struct {
 	mu   sync.Mutex
-	path string
 	data map[string]string
 }
 
 func OpenTokenStore(stateDir string) *TokenStore {
-	ts := &TokenStore{
-		path: filepath.Join(stateDir, "broker-tokens.json"),
+	if stateDir != "" {
+		_ = os.Remove(filepath.Join(stateDir, "broker-tokens.json"))
+		_ = os.Remove(filepath.Join(stateDir, "broker-tokens.json.tmp"))
+	}
+	return &TokenStore{
 		data: map[string]string{},
 	}
-	raw, err := os.ReadFile(ts.path)
-	if err == nil {
-		_ = json.Unmarshal(raw, &ts.data)
-		for envVar, val := range ts.data {
-			if envVar != "" && val != "" && os.Getenv(envVar) == "" {
-				_ = os.Setenv(envVar, val)
-			}
-		}
-	}
-	return ts
 }
 
 func (ts *TokenStore) Set(envVar, token string) error {
@@ -38,25 +29,37 @@ func (ts *TokenStore) Set(envVar, token string) error {
 		return nil
 	}
 	ts.mu.Lock()
-	defer ts.mu.Unlock()
 	ts.data[envVar] = token
-	_ = os.Setenv(envVar, token)
-	if err := os.MkdirAll(filepath.Dir(ts.path), 0o700); err != nil {
-		return err
+	ts.mu.Unlock()
+	return nil
+}
+
+func (ts *TokenStore) ApplySessionEnv() map[string]string {
+	ts.mu.Lock()
+	snapshot := make(map[string]string, len(ts.data))
+	for k, v := range ts.data {
+		snapshot[k] = v
 	}
-	_ = os.Chmod(filepath.Dir(ts.path), 0o700)
-	raw, err := json.MarshalIndent(ts.data, "", "  ")
-	if err != nil {
-		return err
+	ts.mu.Unlock()
+
+	prev := make(map[string]string, len(snapshot))
+	for envVar, val := range snapshot {
+		if envVar == "" || val == "" {
+			continue
+		}
+		cur := os.Getenv(envVar)
+		if cur == "" {
+			prev[envVar] = ""
+			_ = os.Setenv(envVar, val)
+		}
 	}
-	tmp := ts.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
+	return prev
+}
+
+func (ts *TokenStore) RestoreSessionEnv(prev map[string]string) {
+	for envVar, val := range prev {
+		ts.RestoreEnv(envVar, val)
 	}
-	if err := os.Rename(tmp, ts.path); err != nil {
-		return err
-	}
-	return os.Chmod(ts.path, 0o600)
 }
 
 func (ts *TokenStore) SetEnvTemporary(envVar, token string) (prev string) {

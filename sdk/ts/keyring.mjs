@@ -14,9 +14,34 @@ import {
 const ENVELOPE_VER = "v1";
 const GCM_NONCE_BYTES = 12;
 const GCM_TAG_BYTES = 16;
+const B64U_RE = /^[A-Za-z0-9_-]+$/;
+const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function validateKeyId(kid) {
+  if (typeof kid !== "string" || kid.length === 0 || kid.length > 128 || /[:\x00-\x20\x7f]/.test(kid)) {
+    throw new Error(`obex: invalid key id: ${String(kid)}`);
+  }
+}
+
+function decodeBase64Url(str, label) {
+  if (typeof str !== "string" || str.length === 0 || !B64U_RE.test(str)) {
+    throw new Error(`obex: invalid ${label}`);
+  }
+  return Buffer.from(str, "base64url");
+}
+
+function isEntryRetired(kid, active, retireAfter) {
+  if (kid === active || !retireAfter) return false;
+  const trimmed = String(retireAfter).trim();
+  if (!trimmed) return false;
+  if (!RFC3339_RE.test(trimmed)) return true;
+  const ts = Date.parse(trimmed);
+  if (Number.isNaN(ts)) return true;
+  return Date.now() >= ts;
+}
 
 export function generateAEADKey(alg = "aes-256-gcm") {
-  if (alg !== "aes-256-gcm") {
+  if (alg !== "aes-256-gcm" && alg !== "chacha20-poly1305") {
     throw new Error(`obex: unsupported algorithm: ${alg}`);
   }
   return { alg, key: randomBytes(32).toString("base64url") };
@@ -62,10 +87,14 @@ export function generateSigningKey(alg = "HS256") {
 export class AEADKeyring {
   constructor(spec) {
     this.active = spec.active;
-    this.allowedAlgs = spec.allowedAlgs ?? ["aes-256-gcm"];
-    this.keys = { ...spec.keys };
-    if (!this.active || !this.keys[this.active]) {
+    this.allowedAlgs = spec.allowedAlgs ?? ["aes-256-gcm", "chacha20-poly1305"];
+    this.keys = Object.assign(Object.create(null), spec.keys);
+    validateKeyId(this.active);
+    if (!Object.hasOwn(this.keys, this.active) || !this.keys[this.active]) {
       throw new Error("obex: keyring missing active key");
+    }
+    for (const kid of Object.keys(this.keys)) {
+      validateKeyId(kid);
     }
   }
 
@@ -74,19 +103,30 @@ export class AEADKeyring {
   }
 
   seal(plaintext, aad = "") {
-    const entry = this.keys[this.active];
+    validateKeyId(this.active);
+    const entry = Object.hasOwn(this.keys, this.active) ? this.keys[this.active] : undefined;
     if (!entry) throw new Error(`obex: unknown key id: ${this.active}`);
-    if (!this.allowedAlgs.includes(entry.alg)) {
+    if ((entry.alg !== "aes-256-gcm" && entry.alg !== "chacha20-poly1305") || !this.allowedAlgs.includes(entry.alg)) {
       throw new Error(`obex: algorithm disallowed by policy: ${entry.alg}`);
     }
-    const rawKey = Buffer.from(entry.key, "base64url");
+    const rawKey = decodeBase64Url(entry.key, "32-byte key");
     if (rawKey.length !== 32) throw new Error("obex: invalid 32-byte key");
     const nonce = randomBytes(GCM_NONCE_BYTES);
-    const cipher = createCipheriv("aes-256-gcm", rawKey, nonce);
-    if (aad) cipher.setAAD(Buffer.isBuffer(aad) ? aad : Buffer.from(aad, "utf8"));
     const ptBuf = Buffer.isBuffer(plaintext) ? plaintext : Buffer.from(plaintext, "utf8");
-    const ct = Buffer.concat([cipher.update(ptBuf), cipher.final()]);
-    const tag = cipher.getAuthTag();
+    const aadBuf = aad ? (Buffer.isBuffer(aad) ? aad : Buffer.from(aad, "utf8")) : null;
+    let ct;
+    let tag;
+    if (entry.alg === "chacha20-poly1305") {
+      const cipher = createCipheriv("chacha20-poly1305", rawKey, nonce, { authTagLength: GCM_TAG_BYTES });
+      if (aadBuf) cipher.setAAD(aadBuf, { plaintextLength: ptBuf.length });
+      ct = Buffer.concat([cipher.update(ptBuf), cipher.final()]);
+      tag = cipher.getAuthTag();
+    } else {
+      const cipher = createCipheriv("aes-256-gcm", rawKey, nonce);
+      if (aadBuf) cipher.setAAD(aadBuf);
+      ct = Buffer.concat([cipher.update(ptBuf), cipher.final()]);
+      tag = cipher.getAuthTag();
+    }
     return [
       ENVELOPE_VER,
       entry.alg,
@@ -98,29 +138,43 @@ export class AEADKeyring {
   }
 
   open(envelope, aad = "") {
+    if (typeof envelope !== "string") throw new Error("obex: invalid aead envelope");
     const parts = envelope.split(":");
     if (parts.length !== 6 || parts[0] !== ENVELOPE_VER) {
       throw new Error("obex: invalid aead envelope");
     }
     const [, alg, kid, nonceB64, ctB64, tagB64] = parts;
-    if (!this.allowedAlgs.includes(alg)) {
+    if ((alg !== "aes-256-gcm" && alg !== "chacha20-poly1305") || !this.allowedAlgs.includes(alg)) {
       throw new Error(`obex: algorithm disallowed by policy: ${alg}`);
     }
-    const entry = this.keys[kid];
+    const entry = Object.hasOwn(this.keys, kid) ? this.keys[kid] : undefined;
     if (!entry) throw new Error(`obex: unknown key id: ${kid}`);
     if (entry.alg !== alg) throw new Error("obex: envelope algorithm mismatch");
+    if (isEntryRetired(kid, this.active, entry.retireAfter)) {
+      throw new Error(`obex: key has retired: ${kid}`);
+    }
 
-    const rawKey = Buffer.from(entry.key, "base64url");
-    const nonce = Buffer.from(nonceB64, "base64url");
-    const ct = Buffer.from(ctB64, "base64url");
-    const tag = Buffer.from(tagB64, "base64url");
+    const rawKey = decodeBase64Url(entry.key, "32-byte key");
+    if (rawKey.length !== 32) throw new Error("obex: invalid 32-byte key");
+    const nonce = decodeBase64Url(nonceB64, "nonce");
+    const ct = ctB64 === "" ? Buffer.alloc(0) : decodeBase64Url(ctB64, "ciphertext");
+    const tag = decodeBase64Url(tagB64, "tag");
     if (nonce.length !== GCM_NONCE_BYTES || tag.length !== GCM_TAG_BYTES) {
       throw new Error("obex: malformed nonce or tag");
     }
-    const decipher = createDecipheriv("aes-256-gcm", rawKey, nonce);
-    if (aad) decipher.setAAD(Buffer.isBuffer(aad) ? aad : Buffer.from(aad, "utf8"));
-    decipher.setAuthTag(tag);
-    const plaintext = Buffer.concat([decipher.update(ct), decipher.final()]);
+    const aadBuf = aad ? (Buffer.isBuffer(aad) ? aad : Buffer.from(aad, "utf8")) : null;
+    let plaintext;
+    if (alg === "chacha20-poly1305") {
+      const decipher = createDecipheriv("chacha20-poly1305", rawKey, nonce, { authTagLength: GCM_TAG_BYTES });
+      if (aadBuf) decipher.setAAD(aadBuf, { plaintextLength: ct.length });
+      decipher.setAuthTag(tag);
+      plaintext = Buffer.concat([decipher.update(ct), decipher.final()]);
+    } else {
+      const decipher = createDecipheriv("aes-256-gcm", rawKey, nonce);
+      if (aadBuf) decipher.setAAD(aadBuf);
+      decipher.setAuthTag(tag);
+      plaintext = Buffer.concat([decipher.update(ct), decipher.final()]);
+    }
     return { plaintext, keyId: kid, alg };
   }
 }
@@ -129,9 +183,13 @@ export class SigningKeyring {
   constructor(spec) {
     this.active = spec.active;
     this.allowedAlgs = spec.allowedAlgs ?? ["HS256", "HS384", "HS512", "EdDSA", "ES384", "ML-DSA-65"];
-    this.keys = { ...spec.keys };
-    if (!this.active || !this.keys[this.active]) {
+    this.keys = Object.assign(Object.create(null), spec.keys);
+    validateKeyId(this.active);
+    if (!Object.hasOwn(this.keys, this.active) || !this.keys[this.active]) {
       throw new Error("obex: signing keyring missing active key");
+    }
+    for (const kid of Object.keys(this.keys)) {
+      validateKeyId(kid);
     }
   }
 
@@ -140,7 +198,8 @@ export class SigningKeyring {
   }
 
   sign(payload) {
-    const entry = this.keys[this.active];
+    validateKeyId(this.active);
+    const entry = Object.hasOwn(this.keys, this.active) ? this.keys[this.active] : undefined;
     if (!entry) throw new Error(`obex: unknown key id: ${this.active}`);
     if (!this.allowedAlgs.includes(entry.alg)) {
       throw new Error(`obex: algorithm disallowed by policy: ${entry.alg}`);
@@ -153,23 +212,36 @@ export class SigningKeyring {
   }
 
   verify(token) {
+    if (typeof token !== "string") throw new Error("obex: invalid signed token");
     const parts = token.split(".");
     if (parts.length !== 3) throw new Error("obex: invalid signed token");
-    const hdr = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    let hdr;
+    try {
+      hdr = JSON.parse(decodeBase64Url(parts[0], "token header").toString("utf8"));
+    } catch {
+      throw new Error("obex: invalid signed token");
+    }
+    if (hdr === null || typeof hdr !== "object" || Array.isArray(hdr) || typeof hdr.alg !== "string" || typeof hdr.kid !== "string") {
+      throw new Error("obex: invalid signed token");
+    }
     if (!this.allowedAlgs.includes(hdr.alg)) {
       throw new Error(`obex: algorithm disallowed by policy: ${hdr.alg}`);
     }
-    const entry = this.keys[hdr.kid];
+    const entry = Object.hasOwn(this.keys, hdr.kid) ? this.keys[hdr.kid] : undefined;
     if (!entry) throw new Error(`obex: unknown key id: ${hdr.kid}`);
     if (entry.alg !== hdr.alg) throw new Error("obex: algorithm mismatch");
+    if (isEntryRetired(hdr.kid, this.active, entry.retireAfter)) {
+      throw new Error(`obex: key has retired: ${hdr.kid}`);
+    }
 
     const input = Buffer.from(`${parts[0]}.${parts[1]}`, "utf8");
-    const sig = Buffer.from(parts[2], "base64url");
+    const sig = decodeBase64Url(parts[2], "signature");
     if (!verifyEntry(entry, input, sig)) {
       throw new Error("obex: invalid signature");
     }
+    const payload = parts[1] === "" ? Buffer.alloc(0) : decodeBase64Url(parts[1], "payload");
     return {
-      payload: Buffer.from(parts[1], "base64url"),
+      payload,
       keyId: hdr.kid,
       alg: hdr.alg,
     };
@@ -186,7 +258,7 @@ function hmacParams(alg) {
 function signEntry(entry, msg) {
   const hp = hmacParams(entry.alg);
   if (hp) {
-    const key = Buffer.from(entry.secret || "", "base64url");
+    const key = decodeBase64Url(entry.secret || "", `${entry.alg} secret`);
     if (key.length < hp.minBytes) {
       throw new Error(`obex: invalid ${entry.alg} secret`);
     }

@@ -2,6 +2,17 @@
 
 All notable changes to Obex are documented in this file.
 
+## [v0.2.9] - 2026-12-06
+
+### Security
+- **Local control-plane & transport hardening:** Added loopback `Host` validation (DNS rebinding guard) and per-daemon session token authentication on the `obex serve` local Web UI (`-local off` disables the local HTTP listener on headless servers, now default in `deploy/obex.service`), restricted HTTP profile selection/planning to built-in profiles, required paired device auth on remote `GET /api/v1/devices`, isolated authenticated pipelined nonces from unauthenticated challenge floods, and bound HTTP method and request path into `c2s-req` client HMAC signatures across Go, Android, and iOS.
+- **Zero-plaintext broker tokens & anchored audit chain:** Kept interactive broker tokens in daemon memory only (cleaning up legacy `broker-tokens.json` files on startup and scoping environment injection to active rotation jobs) and added an HMAC-SHA256 head checkpoint (`ledger-head.json`) so `obex audit` detects tail truncation and ledger file deletion.
+- **Keyring, SDK, & generated helper hardening:** Enforced runtime `retireAfter` expiry checks in `Verify()`/`Open()` across `pkg/keyring`, `@mars-soft/keyring` (`sdk/ts`), and `obex helper init` (`ts`/`go`/`py`); closed `legacyVerify` / `VerifyTokenWithFallback` downgrade paths for `obex+tok` tokens and `immediate` policies; added `chacha20-poly1305` and strict `Object.hasOwn`/base64url/HMAC-length validation to `@mars-soft/keyring` and helpers; rejected `:` in key IDs; and added cross-process `flock` + `O_NOFOLLOW` protection to `KeyringFileConnector`.
+- **Break-glass playbooks, scanner, connectors, & mobile vaults:** Blocked wildcards and loopback/metadata/private DNS rebinding on outbound playbook HTTP requests, forbade auth headers in step definitions and runtime `vars` overrides, displayed `vars` and full step target URLs/headers/bodies before mobile approval, sanitized TTY output in `obex playbook approve`, enforced screen-lock gating (including Android 9–10) and AAD-bound AES-GCM vault entries on Android, extended `-sandbox-repos` confinement across swap/state/inventory/prompt, skipped symlinks and redacted full multiline PEM blocks in scanner snippets, and piped secrets via `stdin` instead of `argv` in CLI connectors.
+
+### Changed
+- Mobile apps bumped to `0.2.9` (build `12`) — upgrade `obex` node and mobile apps together for method/path-bound `c2s-req` HMAC verification (no QR re-pairing required).
+
 ## [v0.2.8] - 2026-12-06
 
 ### Improved

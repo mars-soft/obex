@@ -83,8 +83,8 @@ func scanKeyringFiles(repoName, absRoot string, now time.Time) []inventory.Asset
 
 	var out []inventory.Asset
 	for _, fullPath := range paths {
-		raw, err := os.ReadFile(fullPath)
-		if err != nil || len(raw) > 512*1024 {
+		raw, err := readFileNoFollow(fullPath, 512*1024)
+		if err != nil {
 			continue
 		}
 		rel, err := filepath.Rel(absRoot, fullPath)

@@ -8,10 +8,17 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/mars-soft/obex/internal/tlsprobe"
+)
+
+var (
+	validCFZoneIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	validFlyAppRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+	validEnvKeyRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 )
 
 type CloudflareConnector struct {
@@ -95,12 +102,12 @@ func (c *CloudflareConnector) Stage(ctx context.Context, req SwapRequest) (Phase
 			Err:       fmt.Errorf("obex: cloudflare connector only updates zone TLS settings, not %q", req.Asset.Slot),
 		}
 	}
-	zoneID := req.Asset.Metadata["zoneId"]
-	if zoneID == "" {
+	zoneID := strings.TrimSpace(req.Asset.Metadata["zoneId"])
+	if !validCFZoneIDRe.MatchString(zoneID) {
 		return PhaseResult{}, &ConnectorError{
 			Kind:      ErrPermanent,
 			Connector: "cloudflare",
-			Err:       fmt.Errorf("obex: cloudflare connector requires metadata.zoneId"),
+			Err:       fmt.Errorf("obex: cloudflare connector requires valid metadata.zoneId"),
 		}
 	}
 	if req.DryRun {
@@ -253,22 +260,23 @@ type FlyConnector struct{}
 func (c *FlyConnector) Name() string { return "fly" }
 
 func (c *FlyConnector) Stage(ctx context.Context, req SwapRequest) (PhaseResult, error) {
-	app := req.Asset.Metadata["flyApp"]
-	secret := req.Asset.Metadata["env"]
+	app := strings.TrimSpace(req.Asset.Metadata["flyApp"])
+	secret := strings.TrimSpace(req.Asset.Metadata["env"])
 	if req.DryRun {
 		return PhaseResult{Detail: fmt.Sprintf("dry-run stage secret %s_NEXT on Fly app %s", secret, app)}, nil
 	}
 	if _, err := exec.LookPath("flyctl"); err != nil {
 		return PhaseResult{}, fmt.Errorf("obex: flyctl not found")
 	}
-	if app == "" || secret == "" {
-		return PhaseResult{}, fmt.Errorf("obex: fly connector requires metadata.flyApp and metadata.env")
+	if !validFlyAppRe.MatchString(app) || !validEnvKeyRe.MatchString(secret) {
+		return PhaseResult{}, fmt.Errorf("obex: fly connector requires valid metadata.flyApp and metadata.env")
 	}
 	val, err := randomSecret256()
 	if err != nil {
 		return PhaseResult{}, err
 	}
-	cmd := exec.CommandContext(ctx, "flyctl", "secrets", "set", "--stage", "-a", app, secret+"_NEXT="+val)
+	cmd := exec.CommandContext(ctx, "flyctl", "secrets", "import", "--stage", "-a", app)
+	cmd.Stdin = strings.NewReader(secret + "_NEXT=" + val + "\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return PhaseResult{}, fmt.Errorf("obex: fly stage failed: %s", string(out))
 	}

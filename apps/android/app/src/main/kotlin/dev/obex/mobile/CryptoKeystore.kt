@@ -23,6 +23,7 @@ object CryptoKeystore {
     private const val KEY_MAC_IV = "mac_iv"
     private const val KEY_MAC_CT = "mac_ct"
     private const val KEY_MAC_DEV = "mac_device_id"
+    private const val KEY_MAC_VER = "mac_ver"
     private val NONCE_REGEX = Regex("^[A-Za-z0-9_-]{16,128}$")
 
     fun isValidNonce(nonce: String?): Boolean = !nonce.isNullOrEmpty() && NONCE_REGEX.matches(nonce)
@@ -36,8 +37,8 @@ object CryptoKeystore {
         return base64UrlNoPad(hmacSha256(macKey, payload))
     }
 
-    fun macCommand(macKey: ByteArray, action: String, nonce: String, body: ByteArray): String {
-        val canonical = "c2s-req:$action:$nonce:${sha256Hex(body)}".toByteArray(Charsets.UTF_8)
+    fun macCommand(macKey: ByteArray, method: String, path: String, action: String, nonce: String, body: ByteArray): String {
+        val canonical = "c2s-req:$method:$path:$action:$nonce:${sha256Hex(body)}".toByteArray(Charsets.UTF_8)
         return base64UrlNoPad(hmacSha256(macKey, canonical))
     }
 
@@ -65,9 +66,11 @@ object CryptoKeystore {
         val wrapKey = ensureMacWrapKey()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, wrapKey)
+        cipher.updateAAD("obex-dev-mac-v2:$deviceId".toByteArray(Charsets.UTF_8))
         val ct = cipher.doFinal(macKey)
         ctx.getSharedPreferences(MAC_PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_MAC_DEV, deviceId)
+            .putInt(KEY_MAC_VER, 2)
             .putString(KEY_MAC_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
             .putString(KEY_MAC_CT, Base64.encodeToString(ct, Base64.NO_WRAP))
             .apply()
@@ -77,6 +80,7 @@ object CryptoKeystore {
         val sp = ctx.getSharedPreferences(MAC_PREFS, Context.MODE_PRIVATE)
         val storedDev = sp.getString(KEY_MAC_DEV, null)
         if (storedDev != deviceId) return null
+        val ver = sp.getInt(KEY_MAC_VER, 1)
         val ivB64 = sp.getString(KEY_MAC_IV, null) ?: return null
         val ctB64 = sp.getString(KEY_MAC_CT, null) ?: return null
         return runCatching {
@@ -85,8 +89,18 @@ object CryptoKeystore {
             val ct = Base64.decode(ctB64, Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, wrapKey, GCMParameterSpec(128, iv))
+            if (ver >= 2) {
+                cipher.updateAAD("obex-dev-mac-v2:$deviceId".toByteArray(Charsets.UTF_8))
+            }
             val decrypted = cipher.doFinal(ct)
-            if (decrypted.size == 32) decrypted else null
+            if (decrypted.size == 32) {
+                if (ver < 2) {
+                    saveDeviceMacKey(ctx, deviceId, decrypted)
+                }
+                decrypted
+            } else {
+                null
+            }
         }.getOrNull()
     }
 

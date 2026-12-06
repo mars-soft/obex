@@ -109,15 +109,19 @@ final class ObexMobileTests: XCTestCase {
             "tXq7RCtZwBPjOiA-OrVUtD5TXn8mmwUtrzKrVxJqaKY"
         )
         XCTAssertEqual(
-            DeviceAuthKeychain.macCommand(macKey: macKey, action: "profile_select", nonce: nonce, body: body),
-            "GDCqrl6FiG9jXZ6fUzvnku1L51RIngSPzm7WpajWEvw"
+            DeviceAuthKeychain.macCommand(macKey: macKey, method: "POST", path: "/api/v1/profile/select", action: "profile_select", nonce: nonce, body: body),
+            "GvivKKf951qW79EipgJ8mSGTQ6ujqWIzevPG9ue--Ws"
+        )
+        XCTAssertNotEqual(
+            DeviceAuthKeychain.macCommand(macKey: macKey, method: "POST", path: "/api/v1/jobs/a/cancel", action: "job_cancel", nonce: nonce, body: Data()),
+            DeviceAuthKeychain.macCommand(macKey: macKey, method: "POST", path: "/api/v1/jobs/b/cancel", action: "job_cancel", nonce: nonce, body: Data())
         )
         XCTAssertTrue(DeviceAuthKeychain.verifyPairAck(macKey: macKey, deviceId: "dev-1", nextNonce: nextNonce, tlsEkm: ekm, actualB64: "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
         XCTAssertFalse(DeviceAuthKeychain.verifyPairAck(macKey: macKey, deviceId: "dev-2", nextNonce: nextNonce, tlsEkm: ekm, actualB64: "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
         XCTAssertFalse(DeviceAuthKeychain.verifyPairAck(macKey: macKey, deviceId: "dev-1", nextNonce: "tampered-nonce-1234", tlsEkm: ekm, actualB64: "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
         XCTAssertTrue(DeviceAuthKeychain.verifyStreamAck(macKey: macKey, nonce: nonce, tlsEkm: ekm, actualB64: "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU"))
         XCTAssertFalse(DeviceAuthKeychain.verifyStreamAck(macKey: macKey, nonce: "nonce-2234567890abcdef", tlsEkm: ekm, actualB64: "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU"))
-        XCTAssertFalse(DeviceAuthKeychain.verifyStreamAck(macKey: macKey, nonce: nonce, tlsEkm: ekm, actualB64: DeviceAuthKeychain.macCommand(macKey: macKey, action: "stream", nonce: nonce, body: Data())))
+        XCTAssertFalse(DeviceAuthKeychain.verifyStreamAck(macKey: macKey, nonce: nonce, tlsEkm: ekm, actualB64: DeviceAuthKeychain.macCommand(macKey: macKey, method: "GET", path: "/api/v1/stream", action: "stream", nonce: nonce, body: Data())))
         let resp = Data("{\"ok\":true}".utf8)
         XCTAssertTrue(DeviceAuthKeychain.verifyServerMac(macKey: macKey, status: 200, action: "profile_select", nonce: nonce, nextNonce: nextNonce, body: resp, tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
         XCTAssertFalse(DeviceAuthKeychain.verifyServerMac(macKey: macKey, status: 201, action: "profile_select", nonce: nonce, nextNonce: nextNonce, body: resp, tlsEkm: ekm, actualB64: "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))

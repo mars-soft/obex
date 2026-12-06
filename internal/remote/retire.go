@@ -64,7 +64,7 @@ func (s *Server) handleRetire(w http.ResponseWriter, _ *http.Request, actor stri
 	writeJSON(w, http.StatusOK, rep)
 }
 
-func confineToSandboxRoots(assets []inventory.Asset, roots []string) []inventory.Asset {
+func resolveSandboxRoots(roots []string) []string {
 	resolvedRoots := make([]string, 0, len(roots))
 	for _, root := range roots {
 		absRoot, err := filepath.Abs(root)
@@ -77,32 +77,84 @@ func confineToSandboxRoots(assets []inventory.Asset, roots []string) []inventory
 			resolvedRoots = append(resolvedRoots, absRoot)
 		}
 	}
+	return resolvedRoots
+}
+
+func pathWithinResolvedRoots(p string, resolvedRoots []string) bool {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return false
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return false
+	}
+	if info, err := os.Lstat(abs); err != nil || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	realDir, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return false
+	}
+	realPath := filepath.Join(realDir, filepath.Base(abs))
+	for _, root := range resolvedRoots {
+		rel, err := filepath.Rel(root, realPath)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+func confineToSandboxRoots(assets []inventory.Asset, roots []string) []inventory.Asset {
+	resolvedRoots := resolveSandboxRoots(roots)
 	out := make([]inventory.Asset, 0, len(assets))
 	for _, a := range assets {
 		if a.Connector != "keyring-file" {
 			continue
 		}
-		p := strings.TrimSpace(a.Metadata["keyringFile"])
-		if p == "" {
+		if pathWithinResolvedRoots(a.Metadata["keyringFile"], resolvedRoots) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func filterAssetsWithinSandbox(assets []inventory.Asset, roots []string) []inventory.Asset {
+	resolvedRoots := resolveSandboxRoots(roots)
+	out := make([]inventory.Asset, 0, len(assets))
+	for _, a := range assets {
+		if !strings.HasPrefix(a.Scope, "repo:") {
 			continue
 		}
-		abs, err := filepath.Abs(p)
-		if err != nil {
-			continue
-		}
-		if info, err := os.Lstat(abs); err != nil || info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
-		realDir, err := filepath.EvalSymlinks(filepath.Dir(abs))
-		if err != nil {
-			continue
-		}
-		realPath := filepath.Join(realDir, filepath.Base(abs))
-		for _, root := range resolvedRoots {
-			rel, err := filepath.Rel(root, realPath)
-			if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if a.Connector == "keyring-file" {
+			if pathWithinResolvedRoots(a.Metadata["keyringFile"], resolvedRoots) {
 				out = append(out, a)
-				break
+			}
+			continue
+		}
+		if absPath := strings.TrimSpace(a.Metadata["absPath"]); absPath != "" {
+			if pathWithinResolvedRoots(absPath, resolvedRoots) {
+				out = append(out, a)
+			}
+			continue
+		}
+		if absFiles := strings.TrimSpace(a.Metadata["absFiles"]); absFiles != "" {
+			allInside := true
+			seen := 0
+			for _, line := range strings.Split(absFiles, "\n") {
+				line = strings.TrimSpace(line)
+				if line == "" {
+					continue
+				}
+				seen++
+				if !pathWithinResolvedRoots(line, resolvedRoots) {
+					allInside = false
+					break
+				}
+			}
+			if seen > 0 && allInside {
+				out = append(out, a)
 			}
 		}
 	}

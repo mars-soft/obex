@@ -29,7 +29,7 @@ func (s *Server) handlePlan(w http.ResponseWriter, _ *http.Request, _ string, bo
 	if req.Profile == "" {
 		req.Profile = s.currentProfile()
 	}
-	prof, err := profile.Resolve(req.Profile)
+	prof, err := profile.ResolveBuiltin(req.Profile)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -39,7 +39,11 @@ func (s *Server) handlePlan(w http.ResponseWriter, _ *http.Request, _ string, bo
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	plan, err := engine.BuildPlanWithOptions(snap.Assets, prof, engine.PlanOptions{
+	planAssets := snap.Assets
+	if sandboxRoots := s.getSandboxRepos(); len(sandboxRoots) > 0 {
+		planAssets = filterAssetsWithinSandbox(planAssets, sandboxRoots)
+	}
+	plan, err := engine.BuildPlanWithOptions(planAssets, prof, engine.PlanOptions{
 		ForceRotateAll: req.ForceAll,
 		Immediate:      req.Immediate || prof.Name == "symmetric-lockdown",
 		TargetAlg:      req.TargetAlg,
@@ -88,7 +92,7 @@ func (s *Server) handleSwap(w http.ResponseWriter, r *http.Request, actor string
 	if req.Profile == "" {
 		req.Profile = s.currentProfile()
 	}
-	prof, err := profile.Resolve(req.Profile)
+	prof, err := profile.ResolveBuiltin(req.Profile)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -101,8 +105,12 @@ func (s *Server) handleSwap(w http.ResponseWriter, r *http.Request, actor string
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	baseAssets := snap.Assets
+	if sandboxRoots := s.getSandboxRepos(); len(sandboxRoots) > 0 {
+		baseAssets = confineToSandboxRoots(baseAssets, sandboxRoots)
+	}
 	targeted := len(req.AssetIDs) > 0 || len(req.Scopes) > 0
-	assets := filterAssetsForSwap(snap.Assets, req.AssetIDs, req.Scopes)
+	assets := filterAssetsForSwap(baseAssets, req.AssetIDs, req.Scopes)
 	if targeted && len(assets) == 0 {
 		writeErr(w, http.StatusNotFound, "no matching assets for target selection")
 		return

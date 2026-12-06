@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"testing"
 	"time"
 )
@@ -230,5 +231,69 @@ func TestECDSACurveMismatchRejectedWithoutPanic(t *testing.T) {
 	kr384 := &SigningKeyring{Active: "k1", Keys: map[string]SigningKeyEntry{"k1": bad384}}
 	if _, err := kr384.Sign([]byte(`{}`)); err == nil {
 		t.Fatal("expected P-256 key tagged ES384 to return error")
+	}
+	rawBad384, _ := json.Marshal(kr384)
+	if _, err := ParseSigningKeyring(rawBad384); err == nil {
+		t.Fatal("expected ParseSigningKeyring to reject P-256 key tagged ES384")
+	}
+}
+
+func TestRuntimeRetireAfterAndKeyIDValidation(t *testing.T) {
+	sOld, _ := GenerateSigningKey(AlgHS256)
+	sNew, _ := GenerateSigningKey(AlgHS256)
+	skr := &SigningKeyring{
+		Active: "s-old",
+		Keys:   map[string]SigningKeyEntry{"s-old": sOld},
+	}
+	oldTok, err := skr.Sign([]byte(`{"sub":"grace"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := skr.Stage("bad:kid", sNew); !errors.Is(err, ErrInvalidKeyID) {
+		t.Fatalf("expected colon kid rejection, got %v", err)
+	}
+	if err := skr.Stage("s-new", sNew); err != nil {
+		t.Fatal(err)
+	}
+	if err := skr.Promote("s-new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := skr.MarkRetiring("s-old", time.Now().UTC().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, kid, _, err := skr.Verify(oldTok); err != nil || kid != "s-old" {
+		t.Fatalf("expected unexpired retiring key to verify, got kid=%s err=%v", kid, err)
+	}
+	if err := skr.MarkRetiring("s-old", time.Now().UTC().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := skr.Verify(oldTok); !errors.Is(err, ErrKeyRetired) {
+		t.Fatalf("expected expired retiring signing key to fail with ErrKeyRetired, got %v", err)
+	}
+
+	aOld, _ := GenerateAEADKey(AlgAES256GCM)
+	aNew, _ := GenerateAEADKey(AlgAES256GCM)
+	akr := &AEADKeyring{
+		Active: "a-old",
+		Keys:   map[string]AEADKeyEntry{"a-old": aOld},
+	}
+	env, err := akr.Seal([]byte("secret"), []byte("aad"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := akr.Stage("bad:kid", aNew); !errors.Is(err, ErrInvalidKeyID) {
+		t.Fatalf("expected colon AEAD kid rejection, got %v", err)
+	}
+	if err := akr.Stage("a-new", aNew); err != nil {
+		t.Fatal(err)
+	}
+	if err := akr.Promote("a-new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := akr.MarkRetiring("a-old", time.Now().UTC().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := akr.Open(env, []byte("aad")); !errors.Is(err, ErrKeyRetired) {
+		t.Fatalf("expected expired retiring AEAD key to fail with ErrKeyRetired, got %v", err)
 	}
 }

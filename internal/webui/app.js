@@ -339,7 +339,13 @@ function connectStream() {
     const prefix = r.dryRun ? "Dry run" : "Rotated";
     setWhisper(r.failed === 0 ? `${prefix} · ${r.succeeded} passed` : `${prefix} · ${r.succeeded} ok · ${r.failed} failed`, r.failed > 0);
   });
-  es.onerror = () => dot.classList.remove("live");
+  es.onerror = async () => {
+    dot.classList.remove("live");
+    try {
+      const r = await fetch("/api/v1/health");
+      if (r.status === 401) setWhisper("Session locked — open the tokenized URL printed by obex serve", true);
+    } catch {}
+  };
 }
 
 function closePairDrawer() {

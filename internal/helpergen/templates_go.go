@@ -25,6 +25,7 @@ import (
 	"math/big"
 	"os"
 	"strings"
+	"time"
 )
 
 const ObexManagedCryptoMarker = "OBEX_MANAGED_CRYPTO_HELPER"
@@ -36,27 +37,78 @@ const (
 )
 
 type SigningKeyEntry struct {
-	Alg        string `+"`json:\"alg\"`"+`
-	Secret     string `+"`json:\"secret,omitempty\"`"+`
-	PrivatePEM string `+"`json:\"privatePem,omitempty\"`"+`
-	PublicPEM  string `+"`json:\"publicPem,omitempty\"`"+`
+	Alg         string `+"`json:\"alg\"`"+`
+	Secret      string `+"`json:\"secret,omitempty\"`"+`
+	PrivatePEM  string `+"`json:\"privatePem,omitempty\"`"+`
+	PublicPEM   string `+"`json:\"publicPem,omitempty\"`"+`
+	RetireAfter string `+"`json:\"retireAfter,omitempty\"`"+`
 }
 
 type Signer struct {
-	Active      string                     `+"`json:\"active\"`"+`
-	AllowedAlgs []string                   `+"`json:\"allowedAlgs,omitempty\"`"+`
-	Keys        map[string]SigningKeyEntry `+"`json:\"keys\"`"+`
+	Active       string                     `+"`json:\"active\"`"+`
+	AllowedAlgs  []string                   `+"`json:\"allowedAlgs,omitempty\"`"+`
+	RetirePolicy string                     `+"`json:\"retirePolicy,omitempty\"`"+`
+	Keys         map[string]SigningKeyEntry `+"`json:\"keys\"`"+`
 }
 
 type AEADKeyEntry struct {
-	Alg string `+"`json:\"alg\"`"+`
-	Key string `+"`json:\"key\"`"+`
+	Alg         string `+"`json:\"alg\"`"+`
+	Key         string `+"`json:\"key\"`"+`
+	RetireAfter string `+"`json:\"retireAfter,omitempty\"`"+`
 }
 
 type Cipher struct {
-	Active      string                  `+"`json:\"active\"`"+`
-	AllowedAlgs []string                `+"`json:\"allowedAlgs,omitempty\"`"+`
-	Keys        map[string]AEADKeyEntry `+"`json:\"keys\"`"+`
+	Active       string                  `+"`json:\"active\"`"+`
+	AllowedAlgs  []string                `+"`json:\"allowedAlgs,omitempty\"`"+`
+	RetirePolicy string                  `+"`json:\"retirePolicy,omitempty\"`"+`
+	Keys         map[string]AEADKeyEntry `+"`json:\"keys\"`"+`
+}
+
+func validKeyID(kid string) bool {
+	if kid == "" || len(kid) > 128 {
+		return false
+	}
+	for _, r := range kid {
+		if r == ':' || r <= 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func isEntryRetired(kid, active, retireAfter string) bool {
+	if kid == active {
+		return false
+	}
+	trimmed := strings.TrimSpace(retireAfter)
+	if trimmed == "" {
+		return false
+	}
+	t, err := time.Parse(time.RFC3339, trimmed)
+	if err != nil {
+		return true
+	}
+	return !t.After(time.Now().UTC())
+}
+
+func hmacSecretAndHash(alg, secret string) ([]byte, func() hash.Hash, error) {
+	if strings.TrimSpace(secret) == "" {
+		return nil, nil, errors.New("obex: missing HMAC secret")
+	}
+	minBytes := 32
+	var newHash func() hash.Hash = sha256.New
+	if alg == "HS384" {
+		minBytes = 48
+		newHash = sha512.New384
+	} else if alg == "HS512" {
+		minBytes = 64
+		newHash = sha512.New
+	}
+	sec, err := base64.RawURLEncoding.DecodeString(secret)
+	if err != nil || len(sec) < minBytes {
+		return nil, nil, errors.New("obex: invalid HMAC secret")
+	}
+	return sec, newHash, nil
 }
 
 func loadRaw(envVar, filePath string) ([]byte, error) {
@@ -84,7 +136,7 @@ func LoadSigner(envVar, filePath string) (*Signer, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return nil, err
 	}
-	if s.Active == "" || s.Keys[s.Active].Alg == "" {
+	if !validKeyID(s.Active) || s.Keys[s.Active].Alg == "" {
 		return nil, errors.New("obex: signing keyring missing active key")
 	}
 	return &s, nil
@@ -99,7 +151,7 @@ func LoadCipher(envVar, filePath string) (*Cipher, error) {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return nil, err
 	}
-	if c.Active == "" || c.Keys[c.Active].Key == "" {
+	if !validKeyID(c.Active) || c.Keys[c.Active].Key == "" {
 		return nil, errors.New("obex: aead keyring missing active key")
 	}
 	return &c, nil
@@ -119,6 +171,9 @@ func isAlgAllowed(allowed []string, defaults []string, alg string) bool {
 }
 
 func (s *Signer) SignToken(payload []byte) (string, error) {
+	if !validKeyID(s.Active) {
+		return "", errors.New("obex: invalid active key id")
+	}
 	entry, ok := s.Keys[s.Active]
 	if !ok {
 		return "", errors.New("obex: unknown active key id")
@@ -126,23 +181,14 @@ func (s *Signer) SignToken(payload []byte) (string, error) {
 	if !isAlgAllowed(s.AllowedAlgs, []string{"HS256", "HS384", "HS512", "EdDSA", "ES384"}, entry.Alg) {
 		return "", fmt.Errorf("obex: algorithm disallowed by policy: %%s", entry.Alg)
 	}
-	hdrBytes, _ := json.Marshal(map[string]string{"alg": entry.Alg, "kid": s.Active, "typ": "JWT"})
+	hdrBytes, _ := json.Marshal(map[string]string{"alg": entry.Alg, "kid": s.Active, "typ": "obex+tok"})
 	signingInput := base64.RawURLEncoding.EncodeToString(hdrBytes) + "." + base64.RawURLEncoding.EncodeToString(payload)
 	var sig []byte
 	switch entry.Alg {
 	case "HS256", "HS384", "HS512":
-		if strings.TrimSpace(entry.Secret) == "" {
-			return "", errors.New("obex: missing HMAC secret")
-		}
-		sec, err := base64.RawURLEncoding.DecodeString(entry.Secret)
-		if err != nil || len(sec) == 0 {
-			return "", errors.New("obex: invalid HMAC secret")
-		}
-		var newHash func() hash.Hash = sha256.New
-		if entry.Alg == "HS384" {
-			newHash = sha512.New384
-		} else if entry.Alg == "HS512" {
-			newHash = sha512.New
+		sec, newHash, err := hmacSecretAndHash(entry.Alg, entry.Secret)
+		if err != nil {
+			return "", err
 		}
 		mac := hmac.New(newHash, sec)
 		mac.Write([]byte(signingInput))
@@ -211,6 +257,9 @@ func (s *Signer) VerifyToken(token string) ([]byte, string, error) {
 	if !ok || entry.Alg != hdr.Alg || !isAlgAllowed(s.AllowedAlgs, []string{"HS256", "HS384", "HS512", "EdDSA", "ES384"}, hdr.Alg) {
 		return nil, "", errors.New("obex: unknown key or disallowed alg")
 	}
+	if isEntryRetired(hdr.Kid, s.Active, entry.RetireAfter) {
+		return nil, "", errors.New("obex: key has retired")
+	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
 		return nil, "", err
@@ -218,18 +267,9 @@ func (s *Signer) VerifyToken(token string) ([]byte, string, error) {
 	signingInput := parts[0] + "." + parts[1]
 	switch entry.Alg {
 	case "HS256", "HS384", "HS512":
-		if strings.TrimSpace(entry.Secret) == "" {
-			return nil, "", errors.New("obex: missing HMAC secret")
-		}
-		sec, err := base64.RawURLEncoding.DecodeString(entry.Secret)
-		if err != nil || len(sec) == 0 {
-			return nil, "", errors.New("obex: invalid HMAC secret")
-		}
-		var newHash func() hash.Hash = sha256.New
-		if entry.Alg == "HS384" {
-			newHash = sha512.New384
-		} else if entry.Alg == "HS512" {
-			newHash = sha512.New
+		sec, newHash, err := hmacSecretAndHash(entry.Alg, entry.Secret)
+		if err != nil {
+			return nil, "", err
 		}
 		mac := hmac.New(newHash, sec)
 		mac.Write([]byte(signingInput))
@@ -281,20 +321,49 @@ func (s *Signer) VerifyToken(token string) ([]byte, string, error) {
 	return body, hdr.Kid, err
 }
 
+func (s *Signer) canFallbackToken(token string) bool {
+	if strings.EqualFold(strings.TrimSpace(s.RetirePolicy), "immediate") {
+		return false
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return true
+	}
+	hdrRaw, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return false
+	}
+	var hdr struct {
+		Kid string `+"`json:\"kid\"`"+`
+		Typ string `+"`json:\"typ\"`"+`
+	}
+	if err := json.Unmarshal(hdrRaw, &hdr); err != nil {
+		return false
+	}
+	if hdr.Typ == "obex+tok" {
+		return false
+	}
+	_, known := s.Keys[hdr.Kid]
+	return !known
+}
+
 func (s *Signer) VerifyTokenWithFallback(token string, legacy func(string) ([]byte, error)) ([]byte, string, error) {
-	if body, kid, err := s.VerifyToken(token); err == nil {
+	body, kid, err := s.VerifyToken(token)
+	if err == nil {
 		return body, kid, nil
-	} else if legacy != nil {
+	}
+	if legacy != nil && s.canFallbackToken(token) {
 		if lbody, lerr := legacy(token); lerr == nil {
 			return lbody, "legacy", nil
 		}
-		return nil, "", err
-	} else {
-		return nil, "", err
 	}
+	return nil, "", err
 }
 
 func (c *Cipher) SealData(plaintext, aad []byte) (string, error) {
+	if !validKeyID(c.Active) {
+		return "", errors.New("obex: invalid active key id")
+	}
 	entry, ok := c.Keys[c.Active]
 	if !ok {
 		return "", errors.New("obex: unknown active key id")
@@ -339,6 +408,9 @@ func (c *Cipher) OpenData(envelope string, aad []byte) ([]byte, string, error) {
 	entry, ok := c.Keys[parts[2]]
 	if !ok || entry.Alg != "aes-256-gcm" || entry.Alg != parts[1] || !isAlgAllowed(c.AllowedAlgs, []string{"aes-256-gcm"}, parts[1]) {
 		return nil, "", errors.New("obex: unknown key or disallowed alg")
+	}
+	if isEntryRetired(parts[2], c.Active, entry.RetireAfter) {
+		return nil, "", errors.New("obex: key has retired")
 	}
 	rawKey, err := base64.RawURLEncoding.DecodeString(entry.Key)
 	if err != nil || len(rawKey) != 32 {

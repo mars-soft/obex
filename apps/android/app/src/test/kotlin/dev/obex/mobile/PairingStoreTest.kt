@@ -114,15 +114,19 @@ class PairingStoreTest {
             CryptoKeystore.computePairProof(macKey, "dev-1", "HS256", "", ekm)
         )
         assertEquals(
-            "GDCqrl6FiG9jXZ6fUzvnku1L51RIngSPzm7WpajWEvw",
-            CryptoKeystore.macCommand(macKey, "profile_select", nonce, body)
+            "GvivKKf951qW79EipgJ8mSGTQ6ujqWIzevPG9ue--Ws",
+            CryptoKeystore.macCommand(macKey, "POST", "/api/v1/profile/select", "profile_select", nonce, body)
+        )
+        assertFalse(
+            CryptoKeystore.macCommand(macKey, "POST", "/api/v1/jobs/a/cancel", "job_cancel", nonce, ByteArray(0)) ==
+                CryptoKeystore.macCommand(macKey, "POST", "/api/v1/jobs/b/cancel", "job_cancel", nonce, ByteArray(0))
         )
         assertTrue(CryptoKeystore.verifyPairAck(macKey, "dev-1", nextNonce, ekm, "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
         assertFalse(CryptoKeystore.verifyPairAck(macKey, "dev-2", nextNonce, ekm, "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
         assertFalse(CryptoKeystore.verifyPairAck(macKey, "dev-1", "tampered-nonce-1234", ekm, "XGQzV4oXnjTFQauLDNKbcZy_to0ReW37kGSGJCuhfkM"))
         assertTrue(CryptoKeystore.verifyStreamAck(macKey, nonce, ekm, "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU"))
         assertFalse(CryptoKeystore.verifyStreamAck(macKey, "other-nonce-00000000", ekm, "w04M34EAuXpofTV5yJeaQVSAQvY_Dk0NS0w0MvSlTKU"))
-        assertFalse(CryptoKeystore.verifyStreamAck(macKey, nonce, ekm, CryptoKeystore.macCommand(macKey, "stream", nonce, ByteArray(0))))
+        assertFalse(CryptoKeystore.verifyStreamAck(macKey, nonce, ekm, CryptoKeystore.macCommand(macKey, "GET", "/api/v1/stream", "stream", nonce, ByteArray(0))))
         val resp = """{"ok":true}""".toByteArray(Charsets.UTF_8)
         assertTrue(CryptoKeystore.verifyServerMac(macKey, 200, "profile_select", nonce, nextNonce, resp, ekm, "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
         assertFalse(CryptoKeystore.verifyServerMac(macKey, 201, "profile_select", nonce, nextNonce, resp, ekm, "l8btmLqixl-EVM_7LYBBMuQhbAd4Z3QThUoTQaTzcQ0"))
