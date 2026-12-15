@@ -1,0 +1,7 @@
+-keep class go.** { *; }
+-keep interface go.** { *; }
+-keep class obexcore.** { *; }
+-keep interface obexcore.** { *; }
+-keep class * implements obexcore.StreamListener { *; }
+-keep class * implements obexcore.StepListener { *; }
+-keep class * implements obexcore.CredentialSource { *; }

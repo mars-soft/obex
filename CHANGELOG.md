@@ -2,6 +2,14 @@
 
 All notable changes to Obex are documented in this file.
 
+## [v0.2.12] - 2026-12-15
+
+### Improved
+- **~80% smaller Android release APK:** Scoped release Android builds to `arm64-v8a` (keeping `x86_64` for debug/emulator builds), enabled R8 code and resource shrinking with explicit `go.**` / `obexcore.**` JNI keep rules, and enabled compressed APK packaging (`useLegacyPackaging = true` for `jniLibs` and `dex`).
+
+### Changed
+- Mobile apps bumped to `0.2.12` (build `15`).
+
 ## [v0.2.11] - 2026-12-15
 
 ### Added
