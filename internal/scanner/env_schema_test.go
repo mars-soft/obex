@@ -47,13 +47,16 @@ export const schema = z.object({
 	}
 
 	assets := []inventory.Asset{{
-		ID: "d1", Name: "BILLING_TOKEN_ENCRYPTION_SECRET",
-		Metadata: map[string]string{"dopplerProject": "billing", "dopplerConfig": "prd", "env": "BILLING_TOKEN_ENCRYPTION_SECRET"},
+		ID: "d1", Name: "BILLING_TOKEN_ENCRYPTION_SECRET", Slot: "aead", Connector: "doppler", Readiness: inventory.ReadinessNeedsRefactor,
+		Metadata: map[string]string{"dopplerProject": "billing", "dopplerConfig": "prd", "env": "BILLING_TOKEN_ENCRYPTION_SECRET", "rotation": "guided"},
 	}}
 	EnrichAssetsWithEnvProfiles(assets, map[string]RepoEnvProfile{"billing": prof})
 	m := assets[0].Metadata
 	if m["recommendedTemplate"] != "doppler-versioned-key-pair" || m["versionMaxLen"] != "16" || m["deployApp"] != "billing-api" {
 		t.Fatalf("unexpected enriched metadata: %+v", m)
+	}
+	if m["rotation"] != "auto" || m["dopplerFormat"] != "versioned-quad" || assets[0].Readiness != inventory.ReadinessHotSwap {
+		t.Fatalf("expected enriched versioned Doppler AEAD asset to upgrade to auto/hot-swap, got readiness=%s meta=%+v", assets[0].Readiness, m)
 	}
 
 	snippets := CollectEnvContext(repo, "BILLING_TOKEN_ENCRYPTION_SECRET")

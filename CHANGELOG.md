@@ -2,6 +2,16 @@
 
 All notable changes to Obex are documented in this file.
 
+## [v0.2.11] - 2026-12-15
+
+### Added
+- **One-tap Doppler rotation for versioned quads, dual-key AEAD secrets, and `*_KEYRING_JSON` env vars:** Upgraded `ParseDopplerCryptoKeyNames` and `EnrichAssetsWithEnvProfiles` to classify Doppler `_PREVIOUS` + `_KEY_VERSION` / `_KEY_VERSION_PREVIOUS` encryption quads, dual-key AEAD pairs, and `OBEX_KEYRING_JSON` / `OBEX_AEAD_KEYRING_JSON` / `*_KEYRING_JSON` env vars as `auto` (`hot-swap` / One-tap).
+- **Safe Doppler 4-var quad, dual-key AEAD, and JSON signing keyring connector (`internal/connectors`):** Added full `Stage -> Promote -> Verify -> Retire -> Rollback` and `RetireDueDoppler` support for versioned quads (preserving `_PREVIOUS` and `_KEY_VERSION_PREVIOUS` before promoting new secrets/version tags, respecting `minSecretLen`/`versionMaxLen`, and revoking immediately in breach mode), plus fail-closed protection against overwriting raw non-JSON Doppler secrets with JSON keyrings.
+- **Agent onboarding & migration guidance (`skills/obex-migrate/SKILL.md`, `obex prompt`):** Documented how agents upgrade existing single-var Doppler/env keys (`_PREVIOUS` / versioned quad or `*_KEYRING_JSON`) so any existing project flips from `Guided`/`Manual` to `One-tap` mobile rotation.
+
+### Changed
+- Mobile apps bumped to `0.2.11` (build `14`).
+
 ## [v0.2.10] - 2026-12-06
 
 ### Security

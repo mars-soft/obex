@@ -53,10 +53,22 @@ func TargetAlgorithmsForAsset(a inventory.Asset) []string {
 		}
 	case "doppler":
 		if a.Slot == "aead" {
+			if a.Metadata["previousEnv"] != "" || a.Metadata["dopplerFormat"] == "dual-key" || a.Metadata["dopplerFormat"] == "versioned-quad" {
+				return []string{keyring.AlgAES256GCM}
+			}
 			return []string{keyring.AlgAES256GCM, keyring.AlgChaCha20Poly1305, keyring.AlgXChaCha20Poly1305}
 		}
-		if a.Slot == "mac" {
-			return []string{keyring.AlgHS256}
+		if a.Slot == "mac" || a.Slot == "sign.software" {
+			if a.Metadata["dopplerFormat"] == "keyring-json" {
+				return []string{
+					keyring.AlgHS256, keyring.AlgHS384, keyring.AlgHS512,
+					keyring.AlgMLDSA65, keyring.AlgMLDSA87,
+					keyring.AlgEdDSA, keyring.AlgES384,
+				}
+			}
+			if a.Slot == "mac" {
+				return []string{keyring.AlgHS256}
+			}
 		}
 	case "host-ssh":
 		return []string{"ssh-ed25519", "ecdsa-sha2-nistp384"}

@@ -187,6 +187,24 @@ func EnrichAssetsWithEnvProfiles(assets []inventory.Asset, profiles map[string]R
 		} else if a.Metadata["previousEnv"] != "" && a.Metadata["recommendedTemplate"] == "" {
 			a.Metadata["recommendedTemplate"] = "doppler-dual-key-pair"
 		}
+		if a.Connector == "doppler" && (a.Slot == "aead" || a.Slot == "mac") && a.Metadata["previousEnv"] != "" && a.Metadata["dopplerFormat"] != "keyring-json" {
+			if a.Metadata["versionEnv"] != "" && a.Metadata["previousVersionEnv"] != "" {
+				a.Metadata["dopplerFormat"] = "versioned-quad"
+			} else {
+				a.Metadata["dopplerFormat"] = "dual-key"
+			}
+			if a.Metadata["rotation"] == "guided" {
+				a.Metadata["rotation"] = "auto"
+				a.Readiness = inventory.ReadinessHotSwap
+			}
+			if a.Metadata["retirePolicy"] == "" {
+				if a.Slot == "aead" {
+					a.Metadata["retirePolicy"] = "reencrypt"
+				} else {
+					a.Metadata["retirePolicy"] = "ttl"
+				}
+			}
+		}
 	}
 }
 
