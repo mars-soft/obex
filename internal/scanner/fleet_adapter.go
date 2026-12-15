@@ -146,7 +146,22 @@ func classifyCryptoKey(name, repo string) (cryptoKeySpec, bool) {
 			purpose: "Asymmetric private key signing tokens in " + repo,
 			impact:  "Switch token verification to HS256 or ML-DSA-65 and roll out a new keypair.",
 		}, true
-	case strings.Contains(upper, "ENCRYPTION_KEY") || strings.Contains(upper, "ENCRYPTION_SECRET") || strings.Contains(upper, "MFA_SECRET") || strings.Contains(upper, "OBEX_KEYRING"):
+	case isObexKeyringEnv(upper):
+		if strings.Contains(upper, "AEAD") || strings.Contains(upper, "ENC") || strings.Contains(upper, "DB_KEYRING") {
+			return cryptoKeySpec{
+				slot: "aead", alg: "aes-256-gcm", readiness: inventory.ReadinessNeedsRefactor,
+				rotation: "guided", issuer: "Self-hosted", connector: "doppler",
+				purpose: "Obex AEAD JSON keyring declared for " + repo,
+				impact:  "Run obex discover with Doppler access to bind dopplerProject/dopplerConfig for one-tap rotation.",
+			}, true
+		}
+		return cryptoKeySpec{
+			slot: "mac", alg: "HS256", readiness: inventory.ReadinessNeedsRefactor,
+			rotation: "guided", issuer: "Self-hosted", connector: "doppler",
+			purpose: "Obex signing JSON keyring declared for " + repo,
+			impact:  "Run obex discover with Doppler access to bind dopplerProject/dopplerConfig for one-tap rotation.",
+		}, true
+	case strings.Contains(upper, "ENCRYPTION_KEY") || strings.Contains(upper, "ENCRYPTION_SECRET") || strings.Contains(upper, "MFA_SECRET"):
 		return cryptoKeySpec{
 			slot: "aead", alg: "aes-256-gcm", readiness: inventory.ReadinessNeedsRefactor,
 			rotation: "guided", issuer: "Self-hosted", connector: "doppler",

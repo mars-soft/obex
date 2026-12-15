@@ -46,6 +46,7 @@ func BuildAgentPrompt(assets []inventory.Asset, prof profile.CryptoProfile, stat
 
 	if len(keys) > 0 {
 		b.WriteString("## Keys to Rotate\n")
+		b.WriteString("Follow `skills/obex-migrate/SKILL.md` to make existing first-party Doppler/env keys one-tap rotatable (`auto` / `hot-swap`): wire `_PREVIOUS` (and `*_KEY_VERSION` / `*_KEY_VERSION_PREVIOUS` for versioned encryption) in app code and Doppler, or migrate to `*_KEYRING_JSON` (`obex helper init`), then re-run `obex discover` and `obex playbook scaffold --write`.\n\n")
 		for _, act := range keys {
 			a := act.Asset
 			loc := a.Metadata["absPath"]

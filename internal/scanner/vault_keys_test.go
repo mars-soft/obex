@@ -15,8 +15,8 @@ func TestParseDopplerCryptoKeyNamesFiltersNonKeysAndSuffixes(t *testing.T) {
 		"EXP_FCM_SERVICE_ACCOUNT_JSON",
 		"EXP_APNS_KEY_ID",
 		"EXP_APNS_KEY_P8",
-		"EXP_BACKUP_ENCRYPTION_KEY",
-		"EXP_BACKUP_ENCRYPTION_KEY_PREVIOUS",
+		"APP_BACKUP_ENCRYPTION_KEY",
+		"APP_BACKUP_ENCRYPTION_KEY_PREVIOUS",
 		"EXP_PLAY_INTEGRITY_ENABLED",
 	}
 	assets := ParseDopplerCryptoKeyNames("myapp", "prd", names, now)
@@ -106,5 +106,50 @@ func TestUpgradePQAgeAssetsAndTags(t *testing.T) {
 	opAssets := ParseOnePasswordCryptoItems(opRaw, now)
 	if len(opAssets) != 1 || opAssets[0].CurrentAlg != "age-x25519-pq" {
 		t.Fatalf("expected pqc-tagged 1Password age key to classify as age-x25519-pq, got %+v", opAssets)
+	}
+}
+
+func TestParseDopplerVersionedQuadAndObexKeyringAutoRotation(t *testing.T) {
+	now := time.Now().UTC()
+	names := []string{
+		"MFA_ENCRYPTION_KEY",
+		"MFA_ENCRYPTION_KEY_PREVIOUS",
+		"MFA_ENCRYPTION_KEY_VERSION",
+		"MFA_ENCRYPTION_KEY_VERSION_PREVIOUS",
+		"APP_BACKUP_ENCRYPTION_KEY",
+		"APP_BACKUP_ENCRYPTION_KEY_PREVIOUS",
+		"SINGLE_ENCRYPTION_KEY",
+		"OBEX_KEYRING_JSON",
+		"OBEX_AEAD_KEYRING_JSON",
+	}
+	assets := ParseDopplerCryptoKeyNames("acme", "prd", names, now)
+	byName := map[string]inventory.Asset{}
+	for _, a := range assets {
+		byName[a.Name] = a
+	}
+
+	mfa := byName["MFA_ENCRYPTION_KEY"]
+	if mfa.Readiness != inventory.ReadinessHotSwap || mfa.Metadata["rotation"] != "auto" || mfa.Metadata["dopplerFormat"] != "versioned-quad" || mfa.Metadata["retirePolicy"] != "reencrypt" {
+		t.Fatalf("expected MFA_ENCRYPTION_KEY versioned quad to be auto/hot-swap, got readiness=%s meta=%+v", mfa.Readiness, mfa.Metadata)
+	}
+
+	bkp := byName["APP_BACKUP_ENCRYPTION_KEY"]
+	if bkp.Readiness != inventory.ReadinessHotSwap || bkp.Metadata["rotation"] != "auto" || bkp.Metadata["dopplerFormat"] != "dual-key" || bkp.Metadata["retirePolicy"] != "reencrypt" {
+		t.Fatalf("expected dual-key AEAD secret to be auto/hot-swap, got readiness=%s meta=%+v", bkp.Readiness, bkp.Metadata)
+	}
+
+	single := byName["SINGLE_ENCRYPTION_KEY"]
+	if single.Readiness != inventory.ReadinessNeedsRefactor || single.Metadata["rotation"] != "guided" {
+		t.Fatalf("expected single unversioned encryption key to remain guided, got readiness=%s meta=%+v", single.Readiness, single.Metadata)
+	}
+
+	krSign := byName["OBEX_KEYRING_JSON"]
+	if krSign.Readiness != inventory.ReadinessHotSwap || krSign.Metadata["rotation"] != "auto" || krSign.Metadata["dopplerFormat"] != "keyring-json" || krSign.Slot != "mac" {
+		t.Fatalf("expected OBEX_KEYRING_JSON to be auto/hot-swap keyring-json mac, got slot=%s readiness=%s meta=%+v", krSign.Slot, krSign.Readiness, krSign.Metadata)
+	}
+
+	krAEAD := byName["OBEX_AEAD_KEYRING_JSON"]
+	if krAEAD.Readiness != inventory.ReadinessHotSwap || krAEAD.Metadata["rotation"] != "auto" || krAEAD.Metadata["dopplerFormat"] != "keyring-json" || krAEAD.Slot != "aead" {
+		t.Fatalf("expected OBEX_AEAD_KEYRING_JSON to be auto/hot-swap keyring-json aead, got slot=%s readiness=%s meta=%+v", krAEAD.Slot, krAEAD.Readiness, krAEAD.Metadata)
 	}
 }
