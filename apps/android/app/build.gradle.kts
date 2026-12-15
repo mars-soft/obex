@@ -18,8 +18,8 @@ android {
         applicationId = "dev.obex.mobile"
         minSdk = 28
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.2.11"
+        versionCode = 15
+        versionName = "0.2.12"
     }
 
     val ksPath = System.getenv("OBEX_KEYSTORE_PATH")
@@ -41,10 +41,27 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+        dex {
+            useLegacyPackaging = true
         }
     }
 

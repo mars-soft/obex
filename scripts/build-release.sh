@@ -77,7 +77,7 @@ if [ -n "${OBEX_KEYSTORE_PATH:-}" ]; then
   AAR_OUT="${OBEX_MOBILECORE_AAR:-$STAGE_ROOT/obexcore.aar}"
   ANDROID_BUILD_DIR="${OBEX_ANDROID_BUILD_DIR:-$STAGE_ROOT/android-build}"
   echo "[release] building Android obexcore.aar and signed APK (${VERSION})"
-  "$ROOT/scripts/build-mobilecore.sh" android "$AAR_OUT"
+  OBEX_ANDROID_TARGETS="${OBEX_ANDROID_TARGETS:-android/arm64}" "$ROOT/scripts/build-mobilecore.sh" android "$AAR_OUT"
   (
     cd "$ROOT/apps/android"
     OBEX_ANDROID_BUILD_DIR="$ANDROID_BUILD_DIR" OBEX_MOBILECORE_AAR="$AAR_OUT" ./gradlew --no-daemon testDebugUnitTest assembleRelease
