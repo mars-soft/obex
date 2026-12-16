@@ -208,6 +208,12 @@ func BuildPlanWithOptions(assets []inventory.Asset, prof profile.CryptoProfile, 
 			blocked = "code uses hardcoded primitive; migrate to obex keyring SDK first"
 		} else if a.Readiness == inventory.ReadinessVendorLocked {
 			blocked = "vendor-mandated primitive; rotate credential via vendor console until vendor upgrades"
+		} else if !automated {
+			if strings.EqualFold(strings.TrimSpace(a.Metadata["rotation"]), "vendor") {
+				blocked = "vendor-mandated primitive; rotate credential via vendor console until vendor upgrades"
+			} else {
+				blocked = "requires guided or manual rotation"
+			}
 		}
 		if automated {
 			plan.Automated++

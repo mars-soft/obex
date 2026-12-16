@@ -293,17 +293,28 @@ func isAsymmetricPublicOrCertEnv(upper string) bool {
 func isSymmetricSecretEnvName(upper string) bool {
 	if isAsymmetricPublicOrCertEnv(upper) ||
 		strings.Contains(upper, "PRIVATE_KEY") ||
+		strings.Contains(upper, "SSH_KEY") ||
+		strings.Contains(upper, "PGP_KEY") ||
+		strings.Contains(upper, "GPG_KEY") ||
+		strings.Contains(upper, "AGE_KEY") ||
+		strings.Contains(upper, "RSA_KEY") ||
+		strings.Contains(upper, "ECDSA_KEY") ||
+		strings.Contains(upper, "ED25519_KEY") ||
 		strings.Contains(upper, "KEYSTORE") ||
 		strings.Contains(upper, "RECIPIENT") ||
 		strings.Contains(upper, "JWKS") ||
 		strings.HasSuffix(upper, "_PEM") ||
-		strings.HasSuffix(upper, "_KID") {
+		strings.HasSuffix(upper, "_KID") ||
+		strings.HasSuffix(upper, "_ID") {
 		return false
+	}
+	switch upper {
+	case "SECRET_KEY", "SECRET_KEY_BASE", "APP_KEY", "SESSION_KEY", "API_KEY", "HMAC_KEY", "SIGNING_KEY":
+		return true
 	}
 	for _, sfx := range []string{
 		"_SECRET", "_PEPPER", "_TOKEN", "_HMAC",
-		"_SIGNING_KEY", "_MAC_KEY", "_COOKIE_KEY", "_SESSION_KEY",
-		"_HASH_KEY", "_API_KEY", "_AUTH_KEY", "_PASSWORD", "_PASS", "_SALT",
+		"_KEY", "_KEY_BASE", "_PASSWORD", "_PASS", "_SALT",
 	} {
 		if strings.HasSuffix(upper, sfx) {
 			return true
