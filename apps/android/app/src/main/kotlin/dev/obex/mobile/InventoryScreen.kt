@@ -365,7 +365,7 @@ class InventoryScreen(
         }
 
         if (groupBy == GroupBy.NONE) {
-            visible.sortedWith(compareByDescending<InventoryItem> { it.needsAction }.thenBy { it.label })
+            visible.sortedWith(compareByDescending<InventoryItem> { it.canAutoRotate }.thenByDescending { it.needsAction }.thenBy { it.label })
                 .forEachIndexed { idx, item ->
                     if (idx > 0) listContainer.addView(ObexTheme.divider(activity))
                     listContainer.addView(buildRow(item))
@@ -380,7 +380,8 @@ class InventoryScreen(
             }
         }
         val groups = byGroup.entries.sortedWith(
-            compareByDescending<Map.Entry<String, MutableList<InventoryItem>>> { entry -> entry.value.count { it.needsAction } }
+            compareByDescending<Map.Entry<String, MutableList<InventoryItem>>> { entry -> entry.value.count { it.canAutoRotate } }
+                .thenByDescending { entry -> entry.value.count { it.needsAction } }
                 .thenByDescending { it.value.size }
                 .thenBy { it.key }
         )
@@ -413,7 +414,7 @@ class InventoryScreen(
             ), ObexTheme.lpMatch())
 
             if (expanded) {
-                items.sortedWith(compareByDescending<InventoryItem> { it.needsAction }.thenBy { it.label })
+                items.sortedWith(compareByDescending<InventoryItem> { it.canAutoRotate }.thenByDescending { it.needsAction }.thenBy { it.label })
                     .forEachIndexed { rIdx, item ->
                         if (rIdx > 0) listContainer.addView(ObexTheme.divider(activity))
                         listContainer.addView(buildRow(item))
@@ -432,6 +433,11 @@ class InventoryScreen(
             redraw()
         },
         onOpenDetail = { AssetSheet.show(activity, item, onSwap, onCopyPath) },
+        onRotateOne = {
+            if (!runningJob && item.canAutoRotate) {
+                onSwap(listOf(item.id), false, !item.needsAction, null)
+            }
+        },
         onEnterSelectMode = {
             selectMode = true
             selectedIds.add(item.id)

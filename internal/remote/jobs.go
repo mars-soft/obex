@@ -119,6 +119,8 @@ type SwapOptions struct {
 	InteractiveAuth bool
 	Immediate       bool
 	GracePeriod     time.Duration
+	FullCycle       bool
+	PaceDelay       time.Duration
 }
 
 func (m *JobManager) Start(plan engine.SwapPlan, actor string, dryRun bool, interactiveAuth bool) (*activeSwapJob, error) {

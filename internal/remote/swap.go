@@ -60,6 +60,8 @@ func (s *Server) handleSwap(w http.ResponseWriter, r *http.Request, actor string
 	var req struct {
 		Profile       string            `json:"profile"`
 		ForceAll      bool              `json:"forceAll"`
+		FullCycle     bool              `json:"fullCycle"`
+		PaceSeconds   *int              `json:"paceSeconds"`
 		DryRun        bool              `json:"dryRun"`
 		Async         bool              `json:"async"`
 		Immediate     bool              `json:"immediate"`
@@ -89,6 +91,18 @@ func (s *Server) handleSwap(w http.ResponseWriter, r *http.Request, actor string
 			grace = time.Duration(gs) * time.Second
 		}
 	}
+	var paceDelay time.Duration
+	if req.PaceSeconds != nil {
+		ps := *req.PaceSeconds
+		if ps < 0 || ps > maxFullCyclePaceSeconds {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("paceSeconds must be between 0 and %d", maxFullCyclePaceSeconds))
+			return
+		}
+		paceDelay = time.Duration(ps) * time.Second
+	} else if req.FullCycle {
+		paceDelay = defaultFullCyclePaceDelay
+	}
+	forceAll := req.ForceAll || req.FullCycle
 	if req.Profile == "" {
 		req.Profile = s.currentProfile()
 	}
@@ -116,7 +130,7 @@ func (s *Server) handleSwap(w http.ResponseWriter, r *http.Request, actor string
 		return
 	}
 	plan, err := engine.BuildPlanWithOptions(assets, prof, engine.PlanOptions{
-		ForceRotateAll: req.ForceAll,
+		ForceRotateAll: forceAll,
 		Immediate:      immediate,
 		TargetAlg:      strings.TrimSpace(req.TargetAlg),
 		SlotOverrides:  req.SlotOverrides,
@@ -135,6 +149,8 @@ func (s *Server) handleSwap(w http.ResponseWriter, r *http.Request, actor string
 		InteractiveAuth: req.Async,
 		Immediate:       immediate,
 		GracePeriod:     grace,
+		FullCycle:       req.FullCycle,
+		PaceDelay:       paceDelay,
 	})
 	if err != nil {
 		writeErr(w, http.StatusConflict, err.Error())

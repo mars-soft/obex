@@ -28,6 +28,7 @@ data class InventoryItem(
     val kind: AssetKind,
     val issuer: String,
     val rotation: RotationMode,
+    val readiness: String = "",
     val purpose: String,
     val usedBy: String,
     val impact: String,
@@ -48,6 +49,7 @@ data class InventoryItem(
 ) {
     val needsAction: Boolean get() = targetAlg != null
     val canAutoRotate: Boolean get() = rotation == RotationMode.AUTO
+    val isVendorOrUnsupported: Boolean get() = rotation == RotationMode.VENDOR || readiness == "vendor-locked"
 
     fun matchesQuery(q: String): Boolean {
         if (q.isBlank()) return true
@@ -103,10 +105,11 @@ object InventoryParser {
                 "setting" -> AssetKind.SETTING
                 else -> AssetKind.KEY
             }
-            val rotation = when (meta.optString("rotation").lowercase()) {
-                "auto" -> RotationMode.AUTO
-                "guided" -> RotationMode.GUIDED
-                "vendor" -> RotationMode.VENDOR
+            val readiness = a.optString("readiness").lowercase()
+            val rotation = when {
+                readiness == "vendor-locked" || meta.optString("rotation").lowercase() == "vendor" -> RotationMode.VENDOR
+                meta.optString("rotation").lowercase() == "auto" -> RotationMode.AUTO
+                meta.optString("rotation").lowercase() == "guided" -> RotationMode.GUIDED
                 else -> RotationMode.MANUAL
             }
             val tags = meta.optString("tags")
@@ -143,6 +146,7 @@ object InventoryParser {
                 kind = kind,
                 issuer = issuer,
                 rotation = rotation,
+                readiness = readiness,
                 purpose = meta.optString("purpose"),
                 usedBy = meta.optString("usedBy"),
                 impact = meta.optString("impact"),

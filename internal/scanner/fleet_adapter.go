@@ -114,21 +114,21 @@ func classifyCryptoKey(name, repo string) (cryptoKeySpec, bool) {
 	case strings.Contains(upper, "SERVICE_ACCOUNT") || strings.Contains(upper, "PLAY_INTEGRITY") || strings.Contains(upper, "PLAY_BILLING"):
 		return cryptoKeySpec{
 			slot: "sign.software", alg: "RS256", readiness: inventory.ReadinessVendorLocked,
-			rotation: "guided", issuer: "Google Cloud", connector: "gcloud",
+			rotation: "vendor", issuer: "Google Cloud", connector: "gcloud",
 			purpose: "Google Cloud RSA service-account key for " + repo,
 			impact:  "Create replacement key in Google Cloud IAM, update " + repo + ", then delete old key.",
 		}, true
 	case strings.Contains(upper, "KEYSTORE"):
 		return cryptoKeySpec{
 			slot: "sign.software", alg: "rsa-2048", readiness: inventory.ReadinessVendorLocked,
-			rotation: "manual", issuer: "Android", connector: "1password",
+			rotation: "vendor", issuer: "Android", connector: "1password",
 			purpose: "Android RSA app-signing keystore for " + repo,
 			impact:  "Reset upload key via Google Play App Signing.",
 		}, true
 	case strings.Contains(upper, "APNS_KEY") || strings.Contains(upper, "APPLE_REVOCATION"):
 		return cryptoKeySpec{
 			slot: "sign.software", alg: "ES256", readiness: inventory.ReadinessVendorLocked,
-			rotation: "guided", issuer: "Apple", connector: "1password",
+			rotation: "vendor", issuer: "Apple", connector: "1password",
 			purpose: "Apple ECDSA P-256 signing key for " + repo,
 			impact:  "Apple mandates ECDSA P-256 (ES256) for APNs/revocation; rotate P8 key in Apple Developer portal until Apple supports PQC.",
 		}, true

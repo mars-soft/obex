@@ -373,3 +373,46 @@ func TestDopplerRejectsEqualsSignAndKeyringJSONLifecycle(t *testing.T) {
 		t.Fatalf("expected promoted signing keyring with 2 keys (grace), got %+v err=%v", updated, err)
 	}
 }
+
+func TestDopplerRefusesAsymmetricNameAndPEMValue(t *testing.T) {
+	ctx := context.Background()
+	store := newMemDoppler(map[string]string{
+		"app/prd/JWT_PUBLIC_KEY":          "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A\n-----END PUBLIC KEY-----",
+		"app/prd/JWT_PUBLIC_KEY_PREVIOUS": "",
+		"app/prd/CUSTOM_PEM_SECRET":       "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
+		"app/prd/CUSTOM_PEM_SECRET_PREV":  "",
+	})
+	withMemDoppler(t, store)
+	c := &DopplerConnector{}
+
+	pubAsset := inventory.Asset{
+		ID: "pub-1", Name: "JWT_PUBLIC_KEY", Slot: "mac", Connector: "doppler",
+		Metadata: map[string]string{
+			"dopplerProject": "app",
+			"dopplerConfig":  "prd",
+			"env":            "JWT_PUBLIC_KEY",
+			"previousEnv":    "JWT_PUBLIC_KEY_PREVIOUS",
+			"dopplerFormat":  "dual-key",
+		},
+	}
+	if _, err := c.Stage(ctx, SwapRequest{Asset: pubAsset, TargetAlg: keyring.AlgHS256, NewKeyID: "k-1"}); err == nil {
+		t.Fatalf("expected Doppler Stage to refuse JWT_PUBLIC_KEY asymmetric name")
+	}
+
+	pemAsset := inventory.Asset{
+		ID: "pem-1", Name: "CUSTOM_PEM_SECRET", Slot: "mac", Connector: "doppler",
+		Metadata: map[string]string{
+			"dopplerProject": "app",
+			"dopplerConfig":  "prd",
+			"env":            "CUSTOM_PEM_SECRET",
+			"previousEnv":    "CUSTOM_PEM_SECRET_PREV",
+			"dopplerFormat":  "dual-key",
+		},
+	}
+	if _, err := c.Stage(ctx, SwapRequest{Asset: pemAsset, TargetAlg: keyring.AlgHS256, NewKeyID: "k-2"}); err == nil {
+		t.Fatalf("expected Doppler Stage to refuse overwriting PEM secret value")
+	}
+	if store.secrets["app/prd/CUSTOM_PEM_SECRET_NEXT"] != "" {
+		t.Fatalf("expected no staged _NEXT written for refused PEM value")
+	}
+}

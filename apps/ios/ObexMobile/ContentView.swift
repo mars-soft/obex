@@ -153,6 +153,11 @@ struct ContentView: View {
 
         case .breakGlass:
             BreakGlassSheet(
+                rotatableCount: items.filter { $0.canAutoRotate }.count,
+                nodeConnected: node != nil && connState == .live,
+                onRunFullCycle: { pace, dryRun, immediate in
+                    triggerSwap(ids: [], dryRun: dryRun, forceAll: true, fullCycle: true, paceSeconds: pace, immediate: immediate)
+                },
                 onApproveOnNode: { pbId, sha256 in
                     guard let active = node, let c = client else { return (false, "node offline") }
                     do {
@@ -362,46 +367,37 @@ struct ContentView: View {
         }
     }
 
-    private func triggerSwap(ids: [String], dryRun: Bool, forceAll: Bool, targetAlg: String? = nil) {
+    private func triggerSwap(ids: [String], dryRun: Bool, forceAll: Bool, targetAlg: String? = nil, fullCycle: Bool = false, paceSeconds: Int? = nil, immediate: Bool = false) {
         if dryRun {
-            Task { await runSwap(ids: ids, dryRun: true, forceAll: forceAll, targetAlg: targetAlg) }
+            Task { await runSwap(ids: ids, dryRun: true, forceAll: forceAll, targetAlg: targetAlg, fullCycle: fullCycle, paceSeconds: paceSeconds, immediate: immediate) }
             return
         }
         Task {
             do {
                 let algSuffix = targetAlg.flatMap { $0.isEmpty ? nil : " → \(ObexTheme.formatAlg($0))" } ?? ""
-                _ = try await VaultStore.shared.authenticate(reason: "Authorize live Obex rotation (\(ids.count) item(s)\(algSuffix))")
-                await runSwap(ids: ids, dryRun: false, forceAll: forceAll, targetAlg: targetAlg)
-            } catch {
-                showToast(error.localizedDescription)
-            }
+                let reason = fullCycle ? "Authorize Obex full-cycle rotation (\(items.filter(\.canAutoRotate).count) keys)" : "Authorize live Obex rotation (\(ids.count) item(s)\(algSuffix))"
+                _ = try await VaultStore.shared.authenticate(reason: reason)
+                await runSwap(ids: ids, dryRun: false, forceAll: forceAll, targetAlg: targetAlg, fullCycle: fullCycle, paceSeconds: paceSeconds, immediate: immediate)
+            } catch { showToast(error.localizedDescription) }
         }
     }
 
-    private func runSwap(ids: [String], dryRun: Bool, forceAll: Bool, targetAlg: String? = nil) async {
+    private func runSwap(ids: [String], dryRun: Bool, forceAll: Bool, targetAlg: String? = nil, fullCycle: Bool = false, paceSeconds: Int? = nil, immediate: Bool = false) async {
         guard let active = node, let c = client else { return }
         lastSwapTargetAlg = targetAlg
-        lastSwapForceAll = forceAll
+        lastSwapForceAll = forceAll || fullCycle
         openReportOnComplete = true
         do {
-            var payload: [String: Any] = ["profile": selectedProfile, "dryRun": dryRun, "forceAll": forceAll, "async": true, "assetIds": ids]
-            if let alg = targetAlg, !alg.isEmpty {
-                payload["targetAlg"] = alg
-            }
-            let res = try await c.signedPost(
-                action: "swap",
-                path: "/api/v1/swap",
-                jsonObject: payload,
-                deviceId: active.deviceId
-            )
-            if let jid = (res["id"] as? String) ?? (res["jobId"] as? String), !jid.isEmpty {
-                activeJobId = jid
-                runningJob = true
-            }
-            showToast(dryRun ? "Dry run started" : "Rotation started")
-        } catch {
-            showToast("Swap failed: \(error.localizedDescription)")
-        }
+            var payload: [String: Any] = ["profile": selectedProfile, "dryRun": dryRun, "forceAll": forceAll || fullCycle, "async": true]
+            if !ids.isEmpty { payload["assetIds"] = ids }
+            if let alg = targetAlg, !alg.isEmpty { payload["targetAlg"] = alg }
+            if fullCycle { payload["fullCycle"] = true }
+            if let pace = paceSeconds { payload["paceSeconds"] = pace }
+            if immediate { payload["immediate"] = true }
+            let res = try await c.signedPost(action: "swap", path: "/api/v1/swap", jsonObject: payload, deviceId: active.deviceId)
+            if let jid = (res["id"] as? String) ?? (res["jobId"] as? String), !jid.isEmpty { activeJobId = jid; runningJob = true }
+            showToast(dryRun ? "Dry run started" : (fullCycle ? "Paced full cycle started" : "Rotation started"))
+        } catch { showToast("Swap failed: \(error.localizedDescription)") }
     }
 
     private func cancelActiveJob() async {

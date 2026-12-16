@@ -37,6 +37,13 @@ func (c *DopplerConnector) Stage(ctx context.Context, req SwapRequest) (PhaseRes
 			Err:       fmt.Errorf("obex: doppler connector requires valid metadata.dopplerProject, dopplerConfig, and secret name"),
 		}
 	}
+	if mode != dopplerFormatKeyringJSON && isAsymmetricDopplerName(secretName) {
+		return PhaseResult{}, &ConnectorError{
+			Kind:      ErrPermanent,
+			Connector: "doppler",
+			Err:       fmt.Errorf("obex: refusing to rotate asymmetric key or certificate %q via symmetric Doppler rotation", secretName),
+		}
+	}
 	if mode == dopplerFormatVersionedQuad {
 		if !req.DryRun {
 			if err := dopplerCLI.LookPath(); err != nil {
@@ -75,6 +82,9 @@ func (c *DopplerConnector) Stage(ctx context.Context, req SwapRequest) (PhaseRes
 		curSecret, err := dopplerCLI.Get(ctx, project, cfg, secretName)
 		if err != nil || curSecret == "" {
 			return PhaseResult{}, fmt.Errorf("obex: failed reading current Doppler secret %s/%s %s: %w", project, cfg, secretName, err)
+		}
+		if err := validateSymmetricDopplerValue(secretName, curSecret); err != nil {
+			return PhaseResult{}, err
 		}
 		val, err := generateDopplerSecretMatching(curSecret, req.Asset.Slot, req.Asset.Metadata)
 		if err != nil {
@@ -288,6 +298,30 @@ func (c *DopplerConnector) Rollback(ctx context.Context, req SwapRequest, staged
 	mode := staged.Material["mode"]
 	if mode == dopplerFormatVersionedQuad || mode == dopplerFormatDualKey {
 		return rollbackDopplerQuadOrDual(ctx, req, staged)
+	}
+	return nil
+}
+
+func isAsymmetricDopplerName(name string) bool {
+	u := strings.ToUpper(strings.TrimSpace(name))
+	return strings.Contains(u, "PUBLIC_KEY") ||
+		strings.Contains(u, "PRIVATE_KEY") ||
+		strings.HasSuffix(u, "_PUBKEY") ||
+		strings.HasSuffix(u, "_PUB_KEY") ||
+		strings.Contains(u, "TLS_CERT") ||
+		strings.HasSuffix(u, "_CERTIFICATE") ||
+		strings.HasSuffix(u, "_CERT") ||
+		strings.HasSuffix(u, "_CERT_PEM") ||
+		strings.HasSuffix(u, "_RECIPIENT")
+}
+
+func validateSymmetricDopplerValue(secretName, val string) error {
+	if strings.Contains(val, "-----BEGIN ") {
+		return &ConnectorError{
+			Kind:      ErrPermanent,
+			Connector: "doppler",
+			Err:       fmt.Errorf("obex: refusing to overwrite PEM asymmetric key or certificate in %s with symmetric bytes", secretName),
+		}
 	}
 	return nil
 }

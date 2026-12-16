@@ -147,6 +147,10 @@ func BuildPlanWithOptions(assets []inventory.Asset, prof profile.CryptoProfile, 
 		automated := a.Readiness == inventory.ReadinessHotSwap ||
 			a.Readiness == inventory.ReadinessConfigSwap ||
 			a.Readiness == inventory.ReadinessAPIRotate
+		switch strings.ToLower(strings.TrimSpace(a.Metadata["rotation"])) {
+		case "guided", "manual", "vendor":
+			automated = false
+		}
 
 		overrideRaw := strings.TrimSpace(opts.TargetAlg)
 		if overrideRaw == "" && len(opts.SlotOverrides) > 0 {

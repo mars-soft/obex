@@ -245,7 +245,7 @@ struct InventoryView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 24)
         } else if groupBy == .none {
-            let sorted = filtered.sorted { ($0.needsAction ? 0 : 1, $0.label) < ($1.needsAction ? 0 : 1, $1.label) }
+            let sorted = filtered.sorted { ($0.canAutoRotate ? 0 : 1, $0.needsAction ? 0 : 1, $0.label) < ($1.canAutoRotate ? 0 : 1, $1.needsAction ? 0 : 1, $1.label) }
             ForEach(Array(sorted.enumerated()), id: \.element.id) { idx, item in
                 if idx > 0 { ObexDivider() }
                 itemRow(item)
@@ -259,7 +259,7 @@ struct InventoryView: View {
                 if idx > 0 { ObexDivider() }
                 groupHeader(key: key, items: groupItems, expanded: expanded)
                 if expanded {
-                    let sorted = groupItems.sorted { ($0.needsAction ? 0 : 1, $0.label) < ($1.needsAction ? 0 : 1, $1.label) }
+                    let sorted = groupItems.sorted { ($0.canAutoRotate ? 0 : 1, $0.needsAction ? 0 : 1, $0.label) < ($1.canAutoRotate ? 0 : 1, $1.needsAction ? 0 : 1, $1.label) }
                     ForEach(Array(sorted.enumerated()), id: \.element.id) { rIdx, item in
                         if rIdx > 0 { ObexDivider() }
                         itemRow(item)
@@ -277,6 +277,9 @@ struct InventoryView: View {
             }
         }
         return map.sorted { lhs, rhs in
+            let lAuto = lhs.value.filter { $0.canAutoRotate }.count
+            let rAuto = rhs.value.filter { $0.canAutoRotate }.count
+            if lAuto != rAuto { return lAuto > rAuto }
             let lNeed = lhs.value.filter { $0.needsAction }.count
             let rNeed = rhs.value.filter { $0.needsAction }.count
             if lNeed != rNeed { return lNeed > rNeed }
@@ -333,52 +336,84 @@ struct InventoryView: View {
 
     private func itemRow(_ item: InventoryItem) -> some View {
         let selected = selectedIds.contains(item.id)
-        return Button {
-            if selectMode && item.canAutoRotate {
-                if selected { selectedIds.remove(item.id) } else { selectedIds.insert(item.id) }
-            } else {
-                onSelectItem(item)
-            }
-        } label: {
-            HStack(spacing: 10) {
-                if selectMode {
-                    checkBox(checked: selected, partial: false, disabled: !item.canAutoRotate)
+        return HStack(spacing: 10) {
+            Button {
+                if selectMode && item.canAutoRotate {
+                    if selected { selectedIds.remove(item.id) } else { selectedIds.insert(item.id) }
+                } else {
+                    onSelectItem(item)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.label)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(ObexTheme.ink)
-                        .lineLimit(2)
-                    Text(item.subtitle())
-                        .font(.system(size: 12))
-                        .foregroundStyle(ObexTheme.inkMute)
-                        .lineLimit(1)
+            } label: {
+                HStack(spacing: 10) {
+                    if selectMode {
+                        checkBox(checked: selected, partial: false, disabled: !item.canAutoRotate)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.label)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(ObexTheme.ink)
+                            .lineLimit(2)
+                        Text(item.subtitle())
+                            .font(.system(size: 12))
+                            .foregroundStyle(ObexTheme.inkMute)
+                            .lineLimit(1)
+                    }
+                    Spacer()
                 }
-                Spacer()
-                statusChip(item)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 9)
-            .padding(.leading, 4)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            statusIndicator(item)
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 8)
+        .padding(.leading, 4)
     }
 
-    private func statusChip(_ item: InventoryItem) -> some View {
-        let (label, fg): (String, Color) = {
-            if item.rotation == .vendor { return ("Vendor", ObexTheme.inkMute) }
-            if !item.needsAction { return ("Safe", ObexTheme.live) }
-            if item.canAutoRotate { return ("One-tap", ObexTheme.cool) }
-            if item.rotation == .guided { return ("Guided", ObexTheme.warn) }
-            return ("Manual", ObexTheme.inkDim)
-        }()
-        return Text(label)
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(fg)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(ObexTheme.surfaceMuted)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+    @ViewBuilder
+    private func statusIndicator(_ item: InventoryItem) -> some View {
+        if item.canAutoRotate {
+            Button {
+                if !runningJob && !selectMode {
+                    onSwap([item.id], false, !item.needsAction)
+                }
+            } label: {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(ObexTheme.warn)
+                    .frame(width: 38, height: 38)
+                    .background(ObexTheme.warnTint)
+                    .overlay(Circle().stroke(ObexTheme.warn.opacity(0.45), lineWidth: 1))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .opacity(selectMode ? 0.45 : 1.0)
+            .accessibilityLabel("Rotate \(item.label)")
+        } else if item.isVendorOrUnsupported {
+            Image(systemName: "nosign")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(ObexTheme.ember)
+                .frame(width: 38, height: 38)
+                .background(ObexTheme.emberTint)
+                .clipShape(Circle())
+                .accessibilityLabel("Unsupported or vendor-owned")
+        } else if item.needsAction {
+            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(item.kind == .code ? ObexTheme.cool : ObexTheme.inkDim)
+                .frame(width: 38, height: 38)
+                .background(item.kind == .code ? ObexTheme.coolTint : ObexTheme.surfaceMuted)
+                .clipShape(Circle())
+                .accessibilityLabel("Migration required")
+        } else {
+            Image(systemName: "checkmark")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(ObexTheme.live)
+                .frame(width: 38, height: 38)
+                .background(ObexTheme.surfaceMuted)
+                .clipShape(Circle())
+                .accessibilityLabel("Safe")
+        }
     }
 
     private func checkBox(checked: Bool, partial: Bool, disabled: Bool) -> some View {

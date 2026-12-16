@@ -78,10 +78,13 @@ func ScanRepo(root string) ([]inventory.Asset, error) {
 		lower := strings.ToLower(name)
 		if strings.HasSuffix(lower, ".d.ts") ||
 			strings.Contains(lower, ".test.") || strings.Contains(lower, "_test.") ||
+			strings.Contains(lower, ".testing.") || strings.Contains(lower, ".testkit.") ||
+			strings.HasSuffix(lower, "_tests.rs") ||
 			strings.HasPrefix(lower, "test_") || strings.HasSuffix(lower, ".spec.ts") ||
 			strings.HasSuffix(lower, ".spec.js") || strings.Contains(lower, "standin") ||
 			strings.Contains(lower, "demo-data") || strings.Contains(lower, "demo_data") ||
 			strings.HasSuffix(lower, "mock.ts") || strings.HasSuffix(lower, "fixture.ts") ||
+			strings.HasSuffix(lower, "-fixture.sh") || strings.HasSuffix(lower, "_fixture.sh") ||
 			strings.HasSuffix(lower, "test.kt") || strings.HasSuffix(lower, "tests.swift") ||
 			name == "ci-local.sh" {
 			return nil
@@ -99,7 +102,8 @@ func ScanRepo(root string) ([]inventory.Asset, error) {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
-		if obexSelf && (strings.HasPrefix(rel, "internal/scanner/") ||
+		if obexSelf && (strings.HasPrefix(rel, "cmd/obex/") ||
+			strings.HasPrefix(rel, "internal/scanner/") ||
 			strings.HasPrefix(rel, "internal/profile/") ||
 			strings.HasPrefix(rel, "internal/connectors/") ||
 			strings.HasPrefix(rel, "internal/helpergen/") ||
@@ -108,6 +112,8 @@ func ScanRepo(root string) ([]inventory.Asset, error) {
 			strings.HasPrefix(rel, "internal/webui/") ||
 			strings.HasPrefix(rel, "pkg/keyring/") ||
 			strings.HasPrefix(rel, "sdk/ts/") ||
+			rel == "internal/remote/agent_prompt.go" ||
+			rel == "internal/remote/tls.go" ||
 			strings.HasSuffix(rel, "/ObexTheme.kt") ||
 			strings.HasSuffix(rel, "/ObexTheme.swift") ||
 			strings.HasSuffix(rel, "/InventoryModel.kt") ||

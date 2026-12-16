@@ -14,7 +14,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -264,9 +263,13 @@ class MainActivity : Activity() {
     }
 
     private fun openBreakGlass() {
+        val rotatableCount = lastItems.count { it.canAutoRotate }
         BreakGlassSheet.show(
             activity = this,
             io = io,
+            rotatableCount = rotatableCount,
+            nodeConnected = pairedNode != null && connState == ConnectionState.LIVE,
+            onRunFullCycle = { pace, dryRun, immediate -> triggerFullCycle(pace, dryRun, immediate) },
             onApproveOnNode = { id, sha, cb -> nodeActions.approvePlaybook(id, sha, cb) },
             onSyncFromNode = { cb -> nodeActions.syncPlaybooks { ok -> inventoryScreen.render(selectedProfile, lastItems); cb(ok) } },
             showToast = { showAppToast(it) }
@@ -339,19 +342,24 @@ class MainActivity : Activity() {
     }
 
     private fun triggerTargetedSwap(ids: List<String>, dryRun: Boolean, forceAll: Boolean, targetAlg: String? = null) {
-        if (ids.isEmpty()) return
-        val exec = {
+        jobController.triggerTargeted(selectedProfile, ids, dryRun, forceAll, targetAlg, onStarted = {
             openReportOnComplete = true
-            runSignedSwap(dryRun = dryRun, assetIds = ids, forceAll = forceAll, targetAlg = targetAlg)
+            lastSwapTargetAlg = targetAlg
+            lastSwapForceAll = forceAll
+        }, onError = { openReportOnComplete = false })
+    }
+
+    private fun triggerFullCycle(paceSeconds: Int, dryRun: Boolean, immediate: Boolean) {
+        val rotatable = lastItems.count { it.canAutoRotate }
+        if (rotatable == 0) {
+            showAppToast("No one-tap rotatable keys")
+            return
         }
-        if (dryRun) {
-            exec()
-        } else {
-            val unit = if (ids.size == 1) "key" else "keys"
-            val algSuffix = targetAlg?.takeIf { it.isNotBlank() }?.let { " → ${ObexTheme.formatAlg(it)}" }.orEmpty()
-            val label = "${ObexTheme.profileDisplayName(selectedProfile)} · ${ids.size} $unit$algSuffix"
-            BiometricGate.confirmSwap(this, label, false) { exec() }
-        }
+        jobController.triggerFullCycle(selectedProfile, rotatable, paceSeconds, dryRun, immediate, onStarted = {
+            openReportOnComplete = true
+            lastSwapTargetAlg = null
+            lastSwapForceAll = true
+        }, onError = { openReportOnComplete = false })
     }
 
     private fun getClient(): ObexClient? {
@@ -438,31 +446,6 @@ class MainActivity : Activity() {
                     inventoryScreen.render(prev, lastItems)
                     inventoryScreen.setWhisper("Level switch failed: ${e.message ?: "unreachable"}")
                 }
-            }
-        }
-    }
-
-    private fun runSignedSwap(dryRun: Boolean, assetIds: List<String>, forceAll: Boolean, targetAlg: String? = null) {
-        val node = pairedNode ?: return
-        val client = getClient() ?: return
-        lastSwapTargetAlg = targetAlg
-        lastSwapForceAll = forceAll
-        inventoryScreen.setWhisper(if (dryRun) "Running dry run…" else "Rotating…")
-        io.execute {
-            try {
-                val payload = JSONObject()
-                    .put("profile", selectedProfile)
-                    .put("dryRun", dryRun)
-                    .put("async", true)
-                    .put("forceAll", forceAll)
-                    .put("assetIds", JSONArray(assetIds))
-                if (!targetAlg.isNullOrBlank()) {
-                    payload.put("targetAlg", targetAlg)
-                }
-                client.signedPost("swap", "/api/v1/swap", payload, node.deviceId)
-            } catch (e: Exception) {
-                openReportOnComplete = false
-                runOnUiThread { inventoryScreen.setWhisper("Command failed: ${e.message ?: "unreachable"}") }
             }
         }
     }

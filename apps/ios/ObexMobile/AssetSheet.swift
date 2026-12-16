@@ -78,11 +78,14 @@ struct AssetSheetView: View {
     }
 
     private var rotationLabel: String {
+        if item.isVendorOrUnsupported {
+            return "Unsupported / vendor-owned — controlled by \(item.issuer) (cannot be rotated by Obex)"
+        }
         switch item.rotation {
-        case .auto: return "Automatic rotation via \(item.connector.isEmpty ? "Obex" : item.connector)"
-        case .guided: return "Guided rotation — update via \(item.issuer)"
-        case .vendor: return "Vendor-locked protocol — controlled by \(item.issuer)"
-        case .manual: return item.kind == .code ? "Manual code change" : "Manual rotation"
+        case .auto: return "One-tap rotation via \(item.connector.isEmpty ? "Obex" : item.connector)"
+        case .guided: return "Migration required — update via \(item.issuer)"
+        case .vendor: return "Unsupported / vendor-owned — controlled by \(item.issuer)"
+        case .manual: return item.kind == .code ? "Manual code refactor required" : "Manual migration required"
         }
     }
 
@@ -168,12 +171,12 @@ struct AssetSheetView: View {
                             if let c = chosen, c.caseInsensitiveCompare(item.currentAlg) != .orderedSame {
                                 return "Rotate to \(ObexTheme.formatAlg(c))"
                             }
-                            return item.needsAction ? "Rotate key" : "Rotate anyway"
+                            return "Rotate key"
                         }()
                         ObexCTAButton(
                             title: ctaTitle,
-                            fill: item.needsAction ? ObexTheme.ink : ObexTheme.surfaceMuted,
-                            foreground: item.needsAction ? ObexTheme.inkDark : ObexTheme.ink
+                            fill: ObexTheme.ink,
+                            foreground: ObexTheme.inkDark
                         ) {
                             dismiss()
                             onRotate([item.id], false, forceAll, chosen)

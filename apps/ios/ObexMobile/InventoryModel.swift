@@ -32,6 +32,7 @@ struct InventoryItem: Identifiable {
     let kind: AssetKind
     let issuer: String
     let rotation: RotationMode
+    let readiness: String
     let purpose: String
     let usedBy: String
     let impact: String
@@ -52,6 +53,7 @@ struct InventoryItem: Identifiable {
 
     var needsAction: Bool { targetAlg != nil }
     var canAutoRotate: Bool { rotation == .auto }
+    var isVendorOrUnsupported: Bool { rotation == .vendor || readiness == "vendor-locked" }
 
     func matchesQuery(_ q: String) -> Bool {
         let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -98,14 +100,17 @@ struct InventoryItem: Identifiable {
 
     func subtitle() -> String {
         let cur = ObexTheme.formatAlg(currentAlg)
-        if rotation == .vendor {
-            return "\(whereLabel()) · \(cur) · vendor protocol"
+        if isVendorOrUnsupported {
+            return "\(whereLabel()) · \(cur) · vendor-owned"
         }
         let algPart = targetAlg.map { "\(cur) → \(ObexTheme.formatAlg($0))" } ?? cur
+        if canAutoRotate {
+            return "\(whereLabel()) · \(algPart) · \(needsAction ? "one-tap" : "safe · one-tap")"
+        }
         switch kind {
         case .code: return "\(whereLabel()) · \(algPart) · edit code"
         case .setting: return "\(whereLabel()) · \(algPart) · \(issuer)"
-        case .key: return "\(whereLabel()) · \(algPart)"
+        case .key: return "\(whereLabel()) · \(algPart) · migrate"
         }
     }
 }
@@ -132,12 +137,16 @@ enum InventoryParser {
             default: kind = .key
             }
 
+            let readiness = (a["readiness"] as? String ?? "").lowercased()
             let rotation: RotationMode
-            switch (meta["rotation"] ?? "").lowercased() {
-            case "auto": rotation = .auto
-            case "guided": rotation = .guided
-            case "vendor": rotation = .vendor
-            default: rotation = .manual
+            if readiness == "vendor-locked" || (meta["rotation"] ?? "").lowercased() == "vendor" {
+                rotation = .vendor
+            } else {
+                switch (meta["rotation"] ?? "").lowercased() {
+                case "auto": rotation = .auto
+                case "guided": rotation = .guided
+                default: rotation = .manual
+                }
             }
 
             var tags = Set(
@@ -172,6 +181,7 @@ enum InventoryParser {
                 kind: kind,
                 issuer: issuer,
                 rotation: rotation,
+                readiness: readiness,
                 purpose: meta["purpose"] ?? "",
                 usedBy: meta["usedBy"] ?? "",
                 impact: meta["impact"] ?? "",

@@ -14,9 +14,11 @@ struct SummaryCardView: View {
         let total = scoped.count
         let safe = scoped.filter { !$0.needsAction }.count
         let need = total - safe
-        let autoNeeded = scoped.filter { $0.needsAction && $0.canAutoRotate }
-        let codeNeeded = scoped.filter { $0.needsAction && $0.kind == .code }.count
-        let manualNeeded = max(need - autoNeeded.count - codeNeeded, 0)
+        let autoAll = scoped.filter { $0.canAutoRotate }
+        let autoNeeded = autoAll.filter { $0.needsAction }
+        let vendorCount = scoped.filter { $0.isVendorOrUnsupported }.count
+        let migrateNeeded = scoped.filter { $0.needsAction && !$0.canAutoRotate && !$0.isVendorOrUnsupported }.count
+        let totalRotatable = items.filter { $0.canAutoRotate }.count
         let pct = total > 0 ? CGFloat(safe) / CGFloat(total) : 1.0
 
         let (singular, plural, verb): (String, String, String) = {
@@ -29,15 +31,15 @@ struct SummaryCardView: View {
         }()
 
         let breakdownText: String = {
-            var parts = ["\(autoNeeded.count) one-tap"]
-            if codeNeeded > 0 { parts.append("\(codeNeeded) code") }
-            if manualNeeded > 0 { parts.append("\(manualNeeded) manual") }
+            var parts: [String] = []
+            if !autoAll.isEmpty { parts.append("\(autoAll.count) one-tap") }
+            if migrateNeeded > 0 { parts.append("\(migrateNeeded) migrate") }
+            if vendorCount > 0 { parts.append("\(vendorCount) vendor") }
             return parts.joined(separator: "  ·  ")
         }()
 
-        let ksLabel = armedPlaybookCount > 0 ? "Kill-switch (\(armedPlaybookCount))" : "Kill-switch"
-
-        let showBreakdown = need > 0 && (activeKind == nil || activeKind == .key)
+        let bgLabel = totalRotatable > 0 ? "Break glass (\(totalRotatable))" : (armedPlaybookCount > 0 ? "Break glass (\(armedPlaybookCount))" : "Break glass")
+        let showBreakdown = !breakdownText.isEmpty && (activeKind == nil || activeKind == .key)
 
         VStack(spacing: 0) {
             Text(need > 0 ? "\(need)" : "✓")
@@ -75,20 +77,31 @@ struct SummaryCardView: View {
                 }
             }
             .frame(height: 2)
-            .padding(.bottom, 12)
+            .padding(.bottom, 8)
+
+            HStack(spacing: 12) {
+                Label("One-tap", systemImage: "arrow.triangle.2.circlepath")
+                    .foregroundStyle(ObexTheme.warn)
+                Label("Migrate", systemImage: "chevron.left.forwardslash.chevron.right")
+                    .foregroundStyle(ObexTheme.cool)
+                Label("Vendor/unsupported", systemImage: "nosign")
+                    .foregroundStyle(ObexTheme.ember)
+            }
+            .font(.system(size: 11))
+            .padding(.bottom, 10)
 
             HStack(spacing: 8) {
                 if !autoNeeded.isEmpty {
                     let n = autoNeeded.count
                     ObexCTAButton(
-                        title: n == 1 ? "Rotate 1 key" : "Rotate \(n) keys",
+                        title: n == 1 ? "Upgrade 1 key" : "Upgrade \(n) keys",
                         fill: ObexTheme.ink,
                         foreground: ObexTheme.inkDark,
                         minHeight: 48
                     ) {
                         onRotateAuto(autoNeeded.map { $0.id })
                     }
-                } else if need > 0 {
+                } else if migrateNeeded > 0 {
                     ObexCTAButton(
                         title: "Copy fix list",
                         fill: ObexTheme.surfaceMuted,
@@ -99,8 +112,8 @@ struct SummaryCardView: View {
                 }
 
                 ObexCTAButton(
-                    title: ksLabel,
-                    fill: armedPlaybookCount > 0 ? ObexTheme.ember : ObexTheme.surfaceMuted,
+                    title: bgLabel,
+                    fill: (totalRotatable > 0 || armedPlaybookCount > 0) ? ObexTheme.ember : ObexTheme.surfaceMuted,
                     foreground: ObexTheme.ink,
                     minHeight: 48,
                     action: onOpenBreakGlass

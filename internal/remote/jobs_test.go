@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/mars-soft/obex/internal/connectors"
+	"github.com/mars-soft/obex/internal/engine"
 	"github.com/mars-soft/obex/internal/inventory"
+	"github.com/mars-soft/obex/internal/profile"
 )
 
 type stubAuthConnector struct {
@@ -290,5 +292,183 @@ func TestRateLimitBackoffAndJobCancel(t *testing.T) {
 	srv.stateMu.RUnlock()
 	if rep == nil || rep.Failed != 1 {
 		t.Fatalf("expected cancelled job to record 1 failed asset for retry, got %+v", rep)
+	}
+}
+
+type stubPacedConnector struct {
+	name          string
+	inFlight      atomic.Int32
+	maxConcurrent atomic.Int32
+	order         []string
+	mu            chan struct{}
+}
+
+func newStubPacedConnector(name string) *stubPacedConnector {
+	ch := make(chan struct{}, 1)
+	ch <- struct{}{}
+	return &stubPacedConnector{name: name, mu: ch}
+}
+func (c *stubPacedConnector) Name() string { return c.name }
+func (c *stubPacedConnector) Stage(_ context.Context, req connectors.SwapRequest) (connectors.PhaseResult, error) {
+	cur := c.inFlight.Add(1)
+	for {
+		prev := c.maxConcurrent.Load()
+		if cur <= prev || c.maxConcurrent.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	time.Sleep(10 * time.Millisecond)
+	<-c.mu
+	c.order = append(c.order, req.Asset.Name)
+	c.mu <- struct{}{}
+	return connectors.PhaseResult{Detail: "staged " + req.Asset.Name}, nil
+}
+func (c *stubPacedConnector) Promote(_ context.Context, req connectors.SwapRequest, _ connectors.PhaseResult) (connectors.PhaseResult, error) {
+	return connectors.PhaseResult{Detail: "promoted " + req.Asset.Name}, nil
+}
+func (c *stubPacedConnector) Verify(_ context.Context, _ connectors.SwapRequest, _ connectors.PhaseResult) error {
+	return nil
+}
+func (c *stubPacedConnector) Retire(_ context.Context, req connectors.SwapRequest, _ connectors.PhaseResult) (connectors.PhaseResult, error) {
+	c.inFlight.Add(-1)
+	return connectors.PhaseResult{Detail: "retired " + req.Asset.Name}, nil
+}
+func (c *stubPacedConnector) Rollback(_ context.Context, _ connectors.SwapRequest, _ connectors.PhaseResult) error {
+	c.inFlight.Add(-1)
+	return nil
+}
+
+func TestJobManagerFullCycleRunsSeriallyWithPacingAndCancelsCleanly(t *testing.T) {
+	dir := t.TempDir()
+	store, err := inventory.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := newStubPacedConnector("doppler")
+	reg := connectors.NewDefaultRegistry()
+	reg.Register(stub)
+	hub := NewEventHub()
+	jm := NewJobManager(store, reg, nil, hub, nil)
+
+	assets := []inventory.Asset{
+		{ID: "k3", Name: "Z_SECRET", Slot: "mac", CurrentAlg: "HS256", Readiness: inventory.ReadinessHotSwap, Connector: "doppler", Metadata: map[string]string{"dopplerProject": "beta", "dopplerConfig": "prd", "rotation": "auto"}},
+		{ID: "k1", Name: "A_SECRET", Slot: "mac", CurrentAlg: "HS256", Readiness: inventory.ReadinessHotSwap, Connector: "doppler", Metadata: map[string]string{"dopplerProject": "alpha", "dopplerConfig": "prd", "rotation": "auto"}},
+		{ID: "k2", Name: "B_AEAD", Slot: "aead", CurrentAlg: "aes-256-gcm", Readiness: inventory.ReadinessHotSwap, Connector: "doppler", Metadata: map[string]string{"dopplerProject": "alpha", "dopplerConfig": "prd", "rotation": "auto"}},
+	}
+	if _, err := store.UpsertAssets(assets); err != nil {
+		t.Fatalf("seed assets: %v", err)
+	}
+	prof, err := profile.ResolveBuiltin("pq-hybrid-2026")
+	if err != nil {
+		t.Fatalf("resolve profile: %v", err)
+	}
+	plan, err := engine.BuildPlanWithOptions(assets, prof, engine.PlanOptions{ForceRotateAll: true})
+	if err != nil {
+		t.Fatalf("build plan: %v", err)
+	}
+	start := time.Now()
+	job, err := jm.StartWithOptions(plan, SwapOptions{
+		Actor:     "break-glass",
+		FullCycle: true,
+		PaceDelay: 40 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("start full cycle: %v", err)
+	}
+	<-job.doneCh
+	elapsed := time.Since(start)
+	if job.report.Succeeded != 3 || job.report.Failed != 0 {
+		t.Fatalf("expected 3 succeeded in full cycle, got %+v", job.report)
+	}
+	if got := stub.maxConcurrent.Load(); got != 1 {
+		t.Fatalf("expected serial concurrency=1 during full cycle, got maxConcurrent=%d", got)
+	}
+	if elapsed < 75*time.Millisecond {
+		t.Fatalf("expected pacing delay between 3 keys (>=75ms), elapsed=%v", elapsed)
+	}
+	wantOrder := []string{"B_AEAD", "A_SECRET", "Z_SECRET"}
+	if fmt.Sprint(stub.order) != fmt.Sprint(wantOrder) {
+		t.Fatalf("unexpected deterministic order: got %v want %v", stub.order, wantOrder)
+	}
+
+	// Verify cancellation interrupts cleanly during inter-key pacing.
+	job2, err := jm.StartWithOptions(plan, SwapOptions{
+		Actor:     "break-glass",
+		FullCycle: true,
+		PaceDelay: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("start cancellable full cycle: %v", err)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if err := jm.Cancel(job2.snap.ID); err != nil {
+		t.Fatalf("cancel paced job: %v", err)
+	}
+	select {
+	case <-job2.doneCh:
+	case <-time.After(1 * time.Second):
+		t.Fatalf("paced job did not cancel promptly during inter-key sleep")
+	}
+	if job2.report.Succeeded < 1 || job2.report.Failed < 1 {
+		t.Fatalf("expected 1 completed and remaining cancelled, got %+v", job2.report)
+	}
+}
+
+func TestHandleSwapFullCycleAndPaceValidation(t *testing.T) {
+	dir := t.TempDir()
+	store, err := inventory.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpsertAssets([]inventory.Asset{
+		{ID: "k1", Name: "COOKIE_SECRET", Slot: "mac", CurrentAlg: "HS256", Readiness: inventory.ReadinessHotSwap, Connector: "doppler", Metadata: map[string]string{"dopplerProject": "app", "dopplerConfig": "prd", "rotation": "auto"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reg := connectors.NewDefaultRegistry()
+	reg.Register(newStubPacedConnector("doppler"))
+	auth, err := OpenDeviceAuth(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(store, auth, reg, "127.0.0.1:9443", "deadbeef")
+	tok, err := srv.EnableLocalAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.LocalHandler())
+	defer ts.Close()
+
+	postLocal := func(body string) *http.Response {
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/swap", bytes.NewBufferString(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Obex-Local-Token", tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	bad := postLocal(`{"fullCycle":true,"paceSeconds":999}`)
+	bad.Body.Close()
+	if bad.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for paceSeconds=999, got %d", bad.StatusCode)
+	}
+
+	ok := postLocal(`{"profile":"pq-hybrid-2026","fullCycle":true,"paceSeconds":0,"dryRun":false,"async":false}`)
+	defer ok.Body.Close()
+	if ok.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for fullCycle on compliant auto key, got %d", ok.StatusCode)
+	}
+	var rep engine.ExecutionReport
+	if err := json.NewDecoder(ok.Body).Decode(&rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Succeeded != 1 || rep.Failed != 0 {
+		t.Fatalf("expected fullCycle to rotate already-compliant auto key, got %+v", rep)
 	}
 }

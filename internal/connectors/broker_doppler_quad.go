@@ -316,6 +316,9 @@ func stageDopplerVersionedQuad(ctx context.Context, req SwapRequest, project, cf
 	if err != nil || curSecret == "" {
 		return PhaseResult{}, fmt.Errorf("obex: failed reading current Doppler secret %s/%s %s: %w", project, cfg, secretName, err)
 	}
+	if err := validateSymmetricDopplerValue(secretName, curSecret); err != nil {
+		return PhaseResult{}, err
+	}
 	curVer, err := dopplerCLI.Get(ctx, project, cfg, verName)
 	if err != nil || curVer == "" {
 		return PhaseResult{}, fmt.Errorf("obex: failed reading current Doppler version %s/%s %s: %w", project, cfg, verName, err)

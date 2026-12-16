@@ -27,9 +27,10 @@ object SummaryCard {
         val total = scoped.size
         val safe = scoped.count { !it.needsAction }
         val need = total - safe
-        val autoNeeded = scoped.filter { it.needsAction && it.canAutoRotate }
-        val codeNeeded = scoped.count { it.needsAction && it.kind == AssetKind.CODE }
-        val manualNeeded = (need - autoNeeded.size - codeNeeded).coerceAtLeast(0)
+        val autoAll = scoped.filter { it.canAutoRotate }
+        val autoNeeded = autoAll.filter { it.needsAction }
+        val vendorCount = scoped.count { it.isVendorOrUnsupported }
+        val migrateNeeded = scoped.count { it.needsAction && !it.canAutoRotate && !it.isVendorOrUnsupported }
 
         val (singular, plural, verb) = when (activeKind) {
             AssetKind.KEY -> Triple("key", "keys", "to update")
@@ -47,7 +48,7 @@ object SummaryCard {
             includeFontPadding = false
         }, ObexTheme.lpMatch(top = d(2)))
 
-        val showBreakdown = need > 0 && (activeKind == null || activeKind == AssetKind.KEY)
+        val showBreakdown = total > 0 && (activeKind == null || activeKind == AssetKind.KEY)
         hero.addView(TextView(activity).apply {
             text = if (need == 0) "all $plural safe" else "${if (need == 1) singular else plural} $verb"
             setTextColor(ObexTheme.inkDim)
@@ -57,15 +58,17 @@ object SummaryCard {
 
         if (showBreakdown) {
             val parts = mutableListOf<String>()
-            parts.add("${autoNeeded.size} one-tap")
-            if (codeNeeded > 0) parts.add("$codeNeeded code")
-            if (manualNeeded > 0) parts.add("$manualNeeded manual")
-            hero.addView(TextView(activity).apply {
-                text = parts.joinToString("  ·  ")
-                setTextColor(ObexTheme.inkMute)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                gravity = Gravity.CENTER
-            }, ObexTheme.lpMatch(bottom = d(8)))
+            if (autoAll.isNotEmpty()) parts.add("${autoAll.size} one-tap")
+            if (migrateNeeded > 0) parts.add("$migrateNeeded migrate")
+            if (vendorCount > 0) parts.add("$vendorCount vendor")
+            if (parts.isNotEmpty()) {
+                hero.addView(TextView(activity).apply {
+                    text = parts.joinToString("  ·  ")
+                    setTextColor(ObexTheme.inkMute)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    gravity = Gravity.CENTER
+                }, ObexTheme.lpMatch(bottom = d(8)))
+            }
         }
 
         hero.addView(TextView(activity).apply {
@@ -84,39 +87,41 @@ object SummaryCard {
             setBackgroundColor(if (need == 0) ObexTheme.live else ObexTheme.ink)
         }, LinearLayout.LayoutParams(0, d(2), pct.coerceAtLeast(0.5f)))
         track.addView(View(activity), LinearLayout.LayoutParams(0, d(2), (100f - pct).coerceAtLeast(0.01f)))
-        hero.addView(track, ObexTheme.lpMatch(bottom = d(12)))
+        hero.addView(track, ObexTheme.lpMatch(bottom = d(8)))
+        hero.addView(ObexIcons.legendRow(activity), ObexTheme.lpMatch())
 
         val playbooks = VaultStore.loadCachedPlaybooks(activity)
         val credIds = VaultStore.listCredentials(activity).map { it.id }.toSet()
         val armedCount = playbooks.count { BreakGlassExecutor.isPlaybookReady(activity, it, credIds) }
-        val ksLabel = when {
-            armedCount > 0 -> "Kill-switch ($armedCount)"
-            playbooks.isNotEmpty() -> "Kill-switch"
-            else -> "Kill-switch"
+        val totalRotatable = allItems.count { it.canAutoRotate }
+        val bgLabel = when {
+            totalRotatable > 0 -> "Break glass ($totalRotatable)"
+            armedCount > 0 -> "Break glass ($armedCount)"
+            else -> "Break glass"
         }
-        val ksFill = if (armedCount > 0) ObexTheme.ember else ObexTheme.surfaceMuted
+        val bgFill = if (totalRotatable > 0 || armedCount > 0) ObexTheme.ember else ObexTheme.surfaceMuted
 
         val ctaRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         if (autoNeeded.isNotEmpty()) {
             val n = autoNeeded.size
-            val rotLabel = if (n == 1) "Rotate 1 key" else "Rotate $n keys"
+            val rotLabel = if (n == 1) "Upgrade 1 key" else "Upgrade $n keys"
             ctaRow.addView(
                 ObexTheme.ctaButton(activity, rotLabel, ObexTheme.ink, ObexTheme.inkDark) {
                     onRotateAuto(autoNeeded.map { it.id })
                 },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.25f).apply { rightMargin = d(8) }
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { rightMargin = d(8) }
             )
-        } else if (need > 0) {
+        } else if (migrateNeeded > 0) {
             ctaRow.addView(
                 ObexTheme.ctaButton(activity, "Copy fix list", ObexTheme.surfaceMuted, ObexTheme.ink) {
                     onCopyAgentBrief()
                 },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f).apply { rightMargin = d(8) }
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f).apply { rightMargin = d(8) }
             )
         }
         ctaRow.addView(
-            ObexTheme.ctaButton(activity, ksLabel, ksFill, ObexTheme.ink) { onOpenBreakGlass() },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            ObexTheme.ctaButton(activity, bgLabel, bgFill, ObexTheme.ink) { onOpenBreakGlass() },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f)
         )
         hero.addView(ctaRow, ObexTheme.lpMatch(bottom = d(10)))
     }
