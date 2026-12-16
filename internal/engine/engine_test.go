@@ -410,3 +410,34 @@ func TestGranularProtocolSelectionAndBreachPurgeOfCompliantKeyring(t *testing.T)
 		t.Fatalf("expected breach lockdown to purge all non-active signing keys, got %d", len(parsedSig2.Keys))
 	}
 }
+
+func TestBuildPlanRespectsGuidedManualVendorMetadata(t *testing.T) {
+	prof, err := profile.ResolveBuiltin("pq-hybrid-2026")
+	if err != nil {
+		t.Fatalf("resolve profile: %v", err)
+	}
+	assets := []inventory.Asset{
+		{
+			ID: "age-guided", Name: "BACKUP_AGE_PRIVATE_KEY", Scope: "repo:app",
+			Slot: "backup", CurrentAlg: "age-x25519", Readiness: inventory.ReadinessConfigSwap,
+			Connector: "1password", Metadata: map[string]string{"rotation": "guided"},
+		},
+		{
+			ID: "doppler-auto", Name: "COOKIE_SECRET", Scope: "repo:app",
+			Slot: "mac", CurrentAlg: "HS256", Readiness: inventory.ReadinessHotSwap,
+			Connector: "doppler", Metadata: map[string]string{"rotation": "auto"},
+		},
+	}
+	plan, err := BuildPlanWithOptions(assets, prof, PlanOptions{ForceRotateAll: true})
+	if err != nil {
+		t.Fatalf("BuildPlanWithOptions: %v", err)
+	}
+	if plan.Automated != 1 {
+		t.Fatalf("expected only 1 automated asset (guided config-swap excluded), got %d: %+v", plan.Automated, plan.Actions)
+	}
+	for _, act := range plan.Actions {
+		if act.Asset.ID == "age-guided" && act.Automated {
+			t.Fatalf("expected guided config-swap asset not to be marked automated")
+		}
+	}
+}

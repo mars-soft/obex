@@ -147,6 +147,10 @@ func BuildPlanWithOptions(assets []inventory.Asset, prof profile.CryptoProfile, 
 		automated := a.Readiness == inventory.ReadinessHotSwap ||
 			a.Readiness == inventory.ReadinessConfigSwap ||
 			a.Readiness == inventory.ReadinessAPIRotate
+		switch strings.ToLower(strings.TrimSpace(a.Metadata["rotation"])) {
+		case "guided", "manual", "vendor":
+			automated = false
+		}
 
 		overrideRaw := strings.TrimSpace(opts.TargetAlg)
 		if overrideRaw == "" && len(opts.SlotOverrides) > 0 {
@@ -204,6 +208,12 @@ func BuildPlanWithOptions(assets []inventory.Asset, prof profile.CryptoProfile, 
 			blocked = "code uses hardcoded primitive; migrate to obex keyring SDK first"
 		} else if a.Readiness == inventory.ReadinessVendorLocked {
 			blocked = "vendor-mandated primitive; rotate credential via vendor console until vendor upgrades"
+		} else if !automated {
+			if strings.EqualFold(strings.TrimSpace(a.Metadata["rotation"]), "vendor") {
+				blocked = "vendor-mandated primitive; rotate credential via vendor console until vendor upgrades"
+			} else {
+				blocked = "requires guided or manual rotation"
+			}
 		}
 		if automated {
 			plan.Automated++

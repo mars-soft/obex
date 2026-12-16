@@ -113,6 +113,7 @@ object InventoryRow {
         isSelected: Boolean,
         onToggleSelect: () -> Unit,
         onOpenDetail: () -> Unit,
+        onRotateOne: () -> Unit,
         onEnterSelectMode: () -> Unit
     ): LinearLayout {
         val d = { v: Int -> ObexTheme.dp(activity, v) }
@@ -171,41 +172,53 @@ object InventoryRow {
         }, ObexTheme.lpMatch(top = d(2)))
 
         row.addView(body, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(buildStatusChip(activity, item), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        row.addView(buildActionIndicator(activity, item, selectMode, onRotateOne), LinearLayout.LayoutParams(
+            d(40), d(40)
         ).apply { leftMargin = d(10) })
         return row
     }
 
     private fun buildSubtitle(item: InventoryItem): String {
         val cur = ObexTheme.formatAlg(item.currentAlg)
-        if (item.rotation == RotationMode.VENDOR) {
-            return "${item.whereLabel()} · $cur · vendor protocol"
+        if (item.isVendorOrUnsupported) {
+            return "${item.whereLabel()} · $cur · vendor-owned"
         }
         val algPart = if (item.targetAlg != null) "$cur → ${ObexTheme.formatAlg(item.targetAlg)}" else cur
+        if (item.canAutoRotate) {
+            val status = if (item.needsAction) "one-tap" else "safe · one-tap"
+            return "${item.whereLabel()} · $algPart · $status"
+        }
         return when (item.kind) {
             AssetKind.CODE -> "${item.whereLabel()} · $algPart · edit code"
             AssetKind.SETTING -> "${item.whereLabel()} · $algPart · ${item.issuer}"
-            AssetKind.KEY -> "${item.whereLabel()} · $algPart"
+            AssetKind.KEY -> "${item.whereLabel()} · $algPart · migrate"
         }
     }
 
-    private fun buildStatusChip(activity: Activity, item: InventoryItem): TextView {
-        val d = { v: Int -> ObexTheme.dp(activity, v) }
-        val (text, fg, bg) = when {
-            item.rotation == RotationMode.VENDOR -> Triple("Vendor", ObexTheme.inkMute, ObexTheme.surfaceMuted)
-            !item.needsAction -> Triple("Safe", ObexTheme.live, ObexTheme.surfaceMuted)
-            item.canAutoRotate -> Triple("One-tap", ObexTheme.cool, ObexTheme.surfaceMuted)
-            item.rotation == RotationMode.GUIDED -> Triple("Guided", ObexTheme.warn, ObexTheme.surfaceMuted)
-            else -> Triple("Manual", ObexTheme.inkDim, ObexTheme.surfaceMuted)
-        }
-        return TextView(activity).apply {
-            this.text = text
-            setTextColor(fg)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = ObexTheme.fontMono
-            setPadding(d(8), d(4), d(8), d(4))
-            background = ObexTheme.roundedBg(activity, bg, 10)
-        }
+    private fun buildActionIndicator(
+        activity: Activity,
+        item: InventoryItem,
+        selectMode: Boolean,
+        onRotateOne: () -> Unit
+    ): android.view.View = when {
+        item.canAutoRotate -> ObexIcons.rotateButton(
+            activity = activity,
+            contentDesc = "Rotate ${item.label}",
+            interactive = !selectMode,
+            onClick = onRotateOne
+        )
+        item.isVendorOrUnsupported -> ObexIcons.blockedBadge(
+            activity = activity,
+            contentDesc = "Unsupported / vendor-owned"
+        )
+        item.needsAction -> ObexIcons.migrateBadge(
+            activity = activity,
+            isCode = item.kind == AssetKind.CODE,
+            contentDesc = if (item.kind == AssetKind.CODE) "Code refactor required" else "Migration required"
+        )
+        else -> ObexIcons.safeBadge(
+            activity = activity,
+            contentDesc = "Safe"
+        )
     }
 }

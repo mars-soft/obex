@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"sort"
 	"sync"
 	"time"
 
@@ -12,6 +13,34 @@ import (
 	"github.com/mars-soft/obex/internal/engine"
 	"github.com/mars-soft/obex/internal/inventory"
 )
+
+const (
+	defaultFullCyclePaceDelay = 5 * time.Second
+	maxFullCyclePaceSeconds   = 60
+	fullCycleMinRateRetries   = 5
+	maxBackoffDelay           = 30 * time.Second
+)
+
+func sortActionsForPacedCycle(acts []engine.PlanAction) []engine.PlanAction {
+	ordered := make([]engine.PlanAction, len(acts))
+	copy(ordered, acts)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		a, b := ordered[i].Asset, ordered[j].Asset
+		pa, pb := a.Metadata["dopplerProject"], b.Metadata["dopplerProject"]
+		if pa != pb {
+			return pa < pb
+		}
+		ca, cb := a.Metadata["dopplerConfig"], b.Metadata["dopplerConfig"]
+		if ca != cb {
+			return ca < cb
+		}
+		if a.Slot != b.Slot {
+			return a.Slot < b.Slot
+		}
+		return a.Name < b.Name
+	})
+	return ordered
+}
 
 func (m *JobManager) runBrokerBatch(
 	ctx context.Context,
@@ -27,7 +56,13 @@ func (m *JobManager) runBrokerBatch(
 	blockedByBroker map[string][]engine.PlanAction,
 	blockedErr map[string]string,
 ) {
-	sem := make(chan struct{}, m.brokerConcLimit)
+	paced := opts.FullCycle || opts.PaceDelay > 0
+	conc := m.brokerConcLimit
+	if paced {
+		conc = 1
+		acts = sortActionsForPacedCycle(acts)
+	}
+	sem := make(chan struct{}, conc)
 	var batchMu sync.Mutex
 	authPaused := false
 	var wg sync.WaitGroup
@@ -50,6 +85,38 @@ func (m *JobManager) runBrokerBatch(
 			}
 			resultsMu.Unlock()
 			break
+		}
+
+		if paced && i > 0 && !opts.DryRun && opts.PaceDelay > 0 {
+			waitSecs := max(1, int(opts.PaceDelay.Round(time.Second).Seconds()))
+			job.mu.Lock()
+			if job.snap.Status != "cancelling" {
+				job.snap.CurrentMessage = fmt.Sprintf("Pacing %ds before %s (%d/%d)…", waitSecs, act.Asset.Name, i+1, len(acts))
+			}
+			job.mu.Unlock()
+			m.publishUpdate(job)
+			if !sleepContext(ctx, opts.PaceDelay) {
+				resultsMu.Lock()
+				for _, rem := range acts[i:] {
+					*results = append(*results, cancelledResult(rem))
+					*failedIDs = append(*failedIDs, rem.Asset.ID)
+				}
+				resultsMu.Unlock()
+				break
+			}
+		}
+
+		if paced {
+			verb := "Rotating"
+			if opts.DryRun {
+				verb = "Testing"
+			}
+			job.mu.Lock()
+			if job.snap.Status != "cancelling" {
+				job.snap.CurrentMessage = fmt.Sprintf("%s %s (%d/%d)…", verb, act.Asset.Name, i+1, len(acts))
+			}
+			job.mu.Unlock()
+			m.publishUpdate(job)
 		}
 
 		sem <- struct{}{}
@@ -99,6 +166,9 @@ func (m *JobManager) runBrokerBatch(
 			job.mu.Unlock()
 			m.publishUpdate(job)
 		}(act)
+		if paced {
+			wg.Wait()
+		}
 	}
 	wg.Wait()
 }
@@ -118,14 +188,18 @@ func (m *JobManager) executeOneWithBackoff(ctx context.Context, job *activeSwapJ
 		GracePeriod: opts.GracePeriod,
 	}
 
-	for attempt := 0; attempt <= m.maxRetries; attempt++ {
+	maxRetries := m.maxRetries
+	if opts.FullCycle && maxRetries < fullCycleMinRateRetries {
+		maxRetries = fullCycleMinRateRetries
+	}
+	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if ctx.Err() != nil {
 			return cancelledResult(act), nil, connectors.ErrCancelled, ctx.Err()
 		}
 		staged, err := conn.Stage(ctx, req)
 		if err != nil {
 			kind, hint := connectors.ClassifyError(act.Asset.Connector, err)
-			if (kind == connectors.ErrRateLimited || kind == connectors.ErrTransient) && attempt < m.maxRetries {
+			if (kind == connectors.ErrRateLimited || kind == connectors.ErrTransient) && attempt < maxRetries {
 				delay := m.backoffDelay(attempt, hint)
 				job.mu.Lock()
 				if job.snap.Status != "cancelling" {
@@ -255,18 +329,36 @@ func (m *JobManager) publishUpdate(job *activeSwapJob) {
 
 func (m *JobManager) backoffDelay(attempt int, hint time.Duration) time.Duration {
 	base := m.baseBackoff
-	if hint > 0 && hint < base {
-		base = hint
+	if base <= 0 {
+		base = 10 * time.Millisecond
 	}
-	capDelay := base << attempt
-	if capDelay <= 0 {
-		return 10 * time.Millisecond
+	shift := attempt
+	if shift < 0 {
+		shift = 0
+	} else if shift > 10 {
+		shift = 10
+	}
+	capDelay := base << shift
+	if capDelay <= 0 || capDelay > maxBackoffDelay {
+		capDelay = maxBackoffDelay
+	}
+	if hint > 0 {
+		if hint > maxBackoffDelay {
+			hint = maxBackoffDelay
+		}
+		if hint < base || hint >= capDelay {
+			return hint
+		}
 	}
 	n, err := rand.Int(rand.Reader, big.NewInt(int64(capDelay)))
 	if err != nil {
 		return capDelay
 	}
-	return capDelay/2 + time.Duration(n.Int64())/2
+	d := capDelay/2 + time.Duration(n.Int64())/2
+	if hint > 0 && d < hint {
+		return hint
+	}
+	return d
 }
 
 func sleepContext(ctx context.Context, d time.Duration) bool {

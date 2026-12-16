@@ -133,13 +133,13 @@ func classifyOnePasswordTitle(title, cat string) (cryptoKeySpec, bool) {
 	case strings.Contains(l, "keystore") || strings.Contains(l, "upload certificate"):
 		return cryptoKeySpec{
 			slot: "sign.software", alg: "rsa-2048", readiness: inventory.ReadinessVendorLocked,
-			rotation: "manual", issuer: "Android", purpose: "Android Play signing key/certificate",
+			rotation: "vendor", issuer: "Android", purpose: "Android Play signing key/certificate",
 			impact: "Reset upload key via Google Play App Signing (48h cooldown).",
 		}, true
 	case strings.Contains(l, "distribution certificate"):
 		return cryptoKeySpec{
 			slot: "sign.software", alg: "rsa-2048", readiness: inventory.ReadinessVendorLocked,
-			rotation: "guided", issuer: "Apple", purpose: "Apple Distribution signing certificate",
+			rotation: "vendor", issuer: "Apple", purpose: "Apple Distribution signing certificate",
 			impact: "Revoke and re-issue in Apple Developer Certificates.",
 		}, true
 	case strings.Contains(l, "signing private key"):
@@ -151,20 +151,20 @@ func classifyOnePasswordTitle(title, cat string) (cryptoKeySpec, bool) {
 	case strings.Contains(l, "service account"):
 		return cryptoKeySpec{
 			slot: "sign.software", alg: "RS256", readiness: inventory.ReadinessVendorLocked,
-			rotation: "guided", issuer: "Google Cloud", purpose: "Google Cloud RSA service-account JSON key",
+			rotation: "vendor", issuer: "Google Cloud", purpose: "Google Cloud RSA service-account JSON key",
 			impact: "Create replacement key in Google Cloud IAM, update 1Password, then delete old key.",
 		}, true
 	case strings.Contains(l, "apns") && strings.Contains(l, "key"):
 		return cryptoKeySpec{
 			slot: "sign.software", alg: "ES256", readiness: inventory.ReadinessVendorLocked,
-			rotation: "guided", issuer: "Apple", purpose: "Apple Push Notification (APNs) ECDSA P-256 key",
+			rotation: "vendor", issuer: "Apple", purpose: "Apple Push Notification (APNs) ECDSA P-256 key",
 			impact: "Apple mandates ECDSA P-256 (ES256); create new APNs P8 key in Apple Developer portal and update apps.",
 		}, true
 	case strings.Contains(l, "wireguard") && strings.Contains(l, "key"):
 		return cryptoKeySpec{
-			slot: "tunnel", alg: "wireguard", readiness: inventory.ReadinessNeedsRefactor,
-			rotation: "guided", issuer: "WireGuard", purpose: "WireGuard tunnel private key",
-			impact: "Generate replacement WireGuard peer key and update peer config.",
+			slot: "tunnel", alg: "wireguard", readiness: inventory.ReadinessVendorLocked,
+			rotation: "vendor", issuer: "WireGuard", purpose: "WireGuard tunnel private key",
+			impact: "WireGuard uses Curve25519; rotate peer key manually in provider console when needed.",
 		}, true
 	case strings.Contains(l, "age key") || strings.Contains(l, "age private"):
 		return cryptoKeySpec{

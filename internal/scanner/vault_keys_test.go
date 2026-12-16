@@ -153,3 +153,77 @@ func TestParseDopplerVersionedQuadAndObexKeyringAutoRotation(t *testing.T) {
 		t.Fatalf("expected OBEX_AEAD_KEYRING_JSON to be auto/hot-swap keyring-json aead, got slot=%s readiness=%s meta=%+v", krAEAD.Slot, krAEAD.Readiness, krAEAD.Metadata)
 	}
 }
+
+func TestParseDopplerNeverPromotesPublicKeyOrNonSecretToAuto(t *testing.T) {
+	now := time.Now().UTC()
+	names := []string{
+		"JWT_PRIVATE_KEY",
+		"JWT_PUBLIC_KEY",
+		"JWT_PUBLIC_KEY_PREVIOUS",
+		"API_TLS_CERT",
+		"API_TLS_CERT_PREVIOUS",
+		"FEATURE_FLAG",
+		"FEATURE_FLAG_PREVIOUS",
+		"DEPLOY_SSH_KEY",
+		"DEPLOY_SSH_KEY_PREVIOUS",
+		"AWS_ACCESS_KEY_ID",
+		"AWS_ACCESS_KEY_ID_PREVIOUS",
+		"COOKIE_SECRET",
+		"COOKIE_SECRET_PREVIOUS",
+		"APP_AUTH_HASH_PEPPER",
+		"APP_AUTH_HASH_PEPPER_PREVIOUS",
+		"MEDIA_SIGNING_KEY",
+		"MEDIA_SIGNING_KEY_PREVIOUS",
+		"SECRET_KEY",
+		"SECRET_KEY_PREVIOUS",
+		"SECRET_KEY_BASE",
+		"SECRET_KEY_BASE_PREVIOUS",
+		"APP_KEY",
+		"APP_KEY_PREVIOUS",
+		"SESSION_KEY",
+		"SESSION_KEY_PREVIOUS",
+		"WEBHOOK_KEY",
+		"WEBHOOK_KEY_PREVIOUS",
+		"CSRF_KEY",
+		"CSRF_KEY_PREVIOUS",
+		"APP_APNS_KEY_P8",
+	}
+	assets := ParseDopplerCryptoKeyNames("acme", "prd", names, now)
+	byName := map[string]inventory.Asset{}
+	for _, a := range assets {
+		byName[a.Name] = a
+	}
+
+	for _, ignored := range []string{"FEATURE_FLAG", "DEPLOY_SSH_KEY", "AWS_ACCESS_KEY_ID"} {
+		if a, exists := byName[ignored]; exists && a.Metadata["rotation"] == "auto" {
+			t.Fatalf("expected %s with _PREVIOUS not to be promoted to auto rotation, got %+v", ignored, a)
+		}
+	}
+	if _, exists := byName["FEATURE_FLAG"]; exists {
+		t.Fatalf("expected non-secret FEATURE_FLAG with _PREVIOUS not to be classified as a crypto key")
+	}
+	for _, asym := range []string{"JWT_PUBLIC_KEY", "API_TLS_CERT", "JWT_PRIVATE_KEY"} {
+		a, ok := byName[asym]
+		if !ok {
+			t.Fatalf("expected %s to be discovered as asymmetric key", asym)
+		}
+		if a.Slot != "sign.software" || a.Readiness != inventory.ReadinessNeedsRefactor || a.Metadata["rotation"] != "guided" {
+			t.Fatalf("expected %s to be sign.software/needs-refactor/guided, got slot=%s readiness=%s rot=%s", asym, a.Slot, a.Readiness, a.Metadata["rotation"])
+		}
+	}
+	for _, sym := range []string{
+		"COOKIE_SECRET", "APP_AUTH_HASH_PEPPER", "MEDIA_SIGNING_KEY",
+		"SECRET_KEY", "SECRET_KEY_BASE", "APP_KEY", "SESSION_KEY", "WEBHOOK_KEY", "CSRF_KEY",
+	} {
+		a, ok := byName[sym]
+		if !ok {
+			t.Fatalf("expected symmetric dual-key %s to be discovered", sym)
+		}
+		if a.Slot != "mac" || a.Readiness != inventory.ReadinessHotSwap || a.Metadata["rotation"] != "auto" {
+			t.Fatalf("expected %s to be mac/hot-swap/auto, got slot=%s readiness=%s rot=%s", sym, a.Slot, a.Readiness, a.Metadata["rotation"])
+		}
+	}
+	if apns := byName["APP_APNS_KEY_P8"]; apns.Readiness != inventory.ReadinessVendorLocked || apns.Metadata["rotation"] != "vendor" {
+		t.Fatalf("expected APNs key to be vendor-locked/vendor, got readiness=%s rot=%s", apns.Readiness, apns.Metadata["rotation"])
+	}
+}

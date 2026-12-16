@@ -238,12 +238,12 @@ func discoverTailnetPeers(ctx context.Context, now time.Time) ([]inventory.Asset
 			"source":   "tailnet",
 			"kind":     "setting",
 			"issuer":   "Tailscale",
-			"rotation": "guided",
+			"rotation": "vendor",
 			"label":    label,
-			"purpose":  fmt.Sprintf("Tailscale node (%s, %s)", p.OS, state),
+			"purpose":  fmt.Sprintf("Tailscale node (%s, %s) · WireGuard protocol controlled by Tailscale", p.OS, state),
 			"usedBy":   "Tailscale",
-			"impact":   "Remove or deauthorize compromised node via Tailscale API (tailscale-yeet-device playbook).",
-			"tags":     fmt.Sprintf("machine:%s,tailnet", canon),
+			"impact":   "Tailscale controls the WireGuard cipher; use a break-glass playbook to deauthorize a compromised device.",
+			"tags":     fmt.Sprintf("machine:%s,tailnet,vendor-locked", canon),
 		}
 		if p.isSelf {
 			meta["isSelf"] = "true"
@@ -258,7 +258,7 @@ func discoverTailnetPeers(ctx context.Context, now time.Time) ([]inventory.Asset
 			Location:      "tailscale://" + p.HostName,
 			Slot:          "tunnel",
 			CurrentAlg:    "wireguard",
-			Readiness:     inventory.ReadinessNeedsRefactor,
+			Readiness:     inventory.ReadinessVendorLocked,
 			Connector:     "tunnel-wireguard",
 			Metadata:      meta,
 			LastScannedAt: now,

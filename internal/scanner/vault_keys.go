@@ -170,7 +170,7 @@ func ParseDopplerCryptoKeyNames(project, config string, names []string, now time
 		}
 		isObexKeyring := isObexKeyringEnv(upper)
 		spec, ok := classifyProvisionedCryptoKey(upper, project)
-		if !ok && prevName != "" {
+		if !ok && prevName != "" && isSymmetricSecretEnvName(upper) {
 			spec = cryptoKeySpec{
 				slot: "mac", alg: "HS256", readiness: inventory.ReadinessHotSwap,
 				rotation: "auto", issuer: "Doppler", connector: "doppler",
@@ -280,26 +280,69 @@ func isObexKeyringEnv(upper string) bool {
 		strings.HasSuffix(upper, "_KEYRING_JSON")
 }
 
+func isAsymmetricPublicOrCertEnv(upper string) bool {
+	return strings.Contains(upper, "PUBLIC_KEY") ||
+		strings.HasSuffix(upper, "_PUBKEY") ||
+		strings.HasSuffix(upper, "_PUB_KEY") ||
+		strings.Contains(upper, "TLS_CERT") ||
+		strings.HasSuffix(upper, "_CERTIFICATE") ||
+		strings.HasSuffix(upper, "_CERT") ||
+		strings.HasSuffix(upper, "_CERT_PEM")
+}
+
+func isSymmetricSecretEnvName(upper string) bool {
+	if isAsymmetricPublicOrCertEnv(upper) ||
+		strings.Contains(upper, "PRIVATE_KEY") ||
+		strings.Contains(upper, "SSH_KEY") ||
+		strings.Contains(upper, "PGP_KEY") ||
+		strings.Contains(upper, "GPG_KEY") ||
+		strings.Contains(upper, "AGE_KEY") ||
+		strings.Contains(upper, "RSA_KEY") ||
+		strings.Contains(upper, "ECDSA_KEY") ||
+		strings.Contains(upper, "ED25519_KEY") ||
+		strings.Contains(upper, "KEYSTORE") ||
+		strings.Contains(upper, "RECIPIENT") ||
+		strings.Contains(upper, "JWKS") ||
+		strings.HasSuffix(upper, "_PEM") ||
+		strings.HasSuffix(upper, "_KID") ||
+		strings.HasSuffix(upper, "_ID") {
+		return false
+	}
+	switch upper {
+	case "SECRET_KEY", "SECRET_KEY_BASE", "APP_KEY", "SESSION_KEY", "API_KEY", "HMAC_KEY", "SIGNING_KEY":
+		return true
+	}
+	for _, sfx := range []string{
+		"_SECRET", "_PEPPER", "_TOKEN", "_HMAC",
+		"_KEY", "_KEY_BASE", "_PASSWORD", "_PASS", "_SALT",
+	} {
+		if strings.HasSuffix(upper, sfx) {
+			return true
+		}
+	}
+	return false
+}
+
 func classifyProvisionedCryptoKey(upper, project string) (cryptoKeySpec, bool) {
 	switch {
 	case strings.Contains(upper, "SERVICE_ACCOUNT") || strings.Contains(upper, "PLAY_INTEGRITY") || strings.Contains(upper, "PLAY_BILLING"):
 		return cryptoKeySpec{
 			slot: "sign.software", alg: "RS256", readiness: inventory.ReadinessVendorLocked,
-			rotation: "guided", issuer: "Google Cloud", connector: "gcloud",
+			rotation: "vendor", issuer: "Google Cloud", connector: "gcloud",
 			purpose: "Google Cloud RSA service-account key",
 			impact:  "Create replacement key in Google Cloud IAM, update Doppler " + project + ", then delete old key.",
 		}, true
 	case strings.Contains(upper, "KEYSTORE"):
 		return cryptoKeySpec{
 			slot: "sign.software", alg: "rsa-2048", readiness: inventory.ReadinessVendorLocked,
-			rotation: "manual", issuer: "Android", connector: "1password",
+			rotation: "vendor", issuer: "Android", connector: "1password",
 			purpose: "Android RSA signing keystore",
 			impact:  "Reset upload key via Google Play App Signing.",
 		}, true
 	case strings.Contains(upper, "APNS_KEY") || strings.Contains(upper, "APPLE_REVOCATION"):
 		return cryptoKeySpec{
 			slot: "sign.software", alg: "ES256", readiness: inventory.ReadinessVendorLocked,
-			rotation: "guided", issuer: "Apple", connector: "1password",
+			rotation: "vendor", issuer: "Apple", connector: "1password",
 			purpose: "Apple ECDSA P-256 signing key",
 			impact:  "Apple mandates ECDSA P-256 (ES256); generate replacement P8 key in Apple Developer portal and update Doppler " + project + ".",
 		}, true
@@ -309,6 +352,13 @@ func classifyProvisionedCryptoKey(upper, project string) (cryptoKeySpec, bool) {
 			rotation: "guided", issuer: "Self-hosted", connector: "1password",
 			purpose: "Age X25519 backup key",
 			impact:  "Generate new PQ-safe age keypair, re-encrypt backups, and update Doppler " + project + ".",
+		}, true
+	case isAsymmetricPublicOrCertEnv(upper):
+		return cryptoKeySpec{
+			slot: "sign.software", alg: "RS256", readiness: inventory.ReadinessNeedsRefactor,
+			rotation: "guided", issuer: "Self-hosted", connector: "doppler",
+			purpose: "Asymmetric public verification key (paired with private signing key — never rotate alone)",
+			impact:  "Rotate together with its paired private key, or migrate verification to ML-DSA-65 or HS256.",
 		}, true
 	case strings.Contains(upper, "JWT_PRIVATE_KEY") || strings.Contains(upper, "PRIVATE_KEY") || strings.Contains(upper, "TLS_KEY"):
 		return cryptoKeySpec{

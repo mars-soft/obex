@@ -2,6 +2,22 @@
 
 All notable changes to Obex are documented in this file.
 
+## [v0.2.13] - 2026-12-16
+
+### Security
+- **Prevent asymmetric/public key overwrite in Doppler scanner & broker:** Explicitly classify `*_PUBLIC_KEY`, `*_PUBKEY`, and `*_CERT` env vars as asymmetric non-auto keys instead of promoting them via the generic `_PREVIOUS` fallback, restrict that fallback to symmetric secret suffixes, refuse asymmetric/PEM targets in `DopplerConnector.Stage`, and respect explicit `guided`/`manual`/`vendor` metadata in `engine.BuildPlanWithOptions`.
+
+### Added
+- **Clear capability icons & per-key one-tap rotation in the main app view (Android & iOS):** Every rotatable key now displays a tappable yellow circular-arrow icon directly on its row for immediate individual one-tap rotation (even when its current algorithm is already compliant); unsupported/vendor-owned keys display a red circle-with-slash icon; app-owned refactors display a migrate/code icon; and the summary card shows accurate rotatable/migrate/vendor counts with an inline legend.
+- **Paced full-cycle rotation in Break Glass (`POST /api/v1/swap` `fullCycle` + `paceSeconds`, Android & iOS):** Break Glass now runs a full-cycle rotation across all rotatable keys serially per broker with configurable inter-key pacing (`3s` / `5s` / `10s`), live progress updates, clean cancel-between-keys, improved `Retry-After` backoff handling, and an explicit opt-in breach-revoke toggle.
+
+### Improved
+- **Reduced repo-scanner noise:** Excluded test/fixture files (`.testing.`, `.testkit.`, `_tests.rs`, `-fixture.sh`) and Obex's own CLI/prompt sources from self-matches while keeping all real vulnerable encryption (`AES-CBC`, `Fernet`, weak ciphers), weak hash (`MD5`/`SHA-1`), classical KEX, and signing findings intact.
+- **Consistent vendor classification:** Marked `vendor-locked` cloud/store/tunnel keys with `rotation=vendor` across Doppler, 1Password, Tailscale, and mobile parsers.
+
+### Changed
+- Mobile apps bumped to `0.2.13` (build `16`).
+
 ## [v0.2.12] - 2026-12-15
 
 ### Improved

@@ -2,6 +2,7 @@ package dev.obex.mobile
 
 import android.app.Activity
 import android.app.Dialog
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ExecutorService
 
@@ -52,6 +53,102 @@ class JobController(
         authDialog?.dismiss()
         authDialog = null
         onRunningChanged(false, null)
+    }
+
+    fun triggerTargeted(
+        profile: String,
+        ids: List<String>,
+        dryRun: Boolean,
+        forceAll: Boolean,
+        targetAlg: String? = null,
+        onStarted: () -> Unit,
+        onError: () -> Unit
+    ) {
+        if (ids.isEmpty()) return
+        val exec = {
+            onStarted()
+            startSwap(profile, dryRun, ids, forceAll, targetAlg, onError = onError)
+        }
+        if (dryRun) {
+            exec()
+        } else {
+            val unit = if (ids.size == 1) "key" else "keys"
+            val algSuffix = targetAlg?.takeIf { it.isNotBlank() }?.let { " → ${ObexTheme.formatAlg(it)}" }.orEmpty()
+            val label = "${ObexTheme.profileDisplayName(profile)} · ${ids.size} $unit$algSuffix"
+            BiometricGate.confirmSwap(activity, label, false) { exec() }
+        }
+    }
+
+    fun triggerFullCycle(
+        profile: String,
+        rotatableCount: Int,
+        paceSeconds: Int,
+        dryRun: Boolean,
+        immediate: Boolean,
+        onStarted: () -> Unit,
+        onError: () -> Unit
+    ) {
+        val exec = {
+            onStarted()
+            startSwap(
+                profile = profile,
+                dryRun = dryRun,
+                assetIds = emptyList(),
+                forceAll = true,
+                fullCycle = true,
+                paceSeconds = paceSeconds,
+                immediate = immediate,
+                onError = onError
+            )
+        }
+        if (dryRun) {
+            exec()
+        } else {
+            val modeTag = if (immediate) " · breach revoke" else " · ${paceSeconds}s pace"
+            BiometricGate.confirmSwap(activity, "Full cycle · $rotatableCount keys$modeTag", immediate) { exec() }
+        }
+    }
+
+    fun startSwap(
+        profile: String,
+        dryRun: Boolean,
+        assetIds: List<String>,
+        forceAll: Boolean,
+        targetAlg: String? = null,
+        fullCycle: Boolean = false,
+        paceSeconds: Int? = null,
+        immediate: Boolean = false,
+        onError: () -> Unit = {}
+    ) {
+        val node = getNode() ?: return
+        val client = getClient() ?: return
+        val startMsg = when {
+            dryRun && fullCycle -> "Testing full cycle…"
+            dryRun -> "Running dry run…"
+            fullCycle -> "Starting paced full cycle…"
+            else -> "Rotating…"
+        }
+        onWhisper(startMsg)
+        io.execute {
+            try {
+                val payload = JSONObject()
+                    .put("profile", profile)
+                    .put("dryRun", dryRun)
+                    .put("async", true)
+                    .put("forceAll", forceAll || fullCycle)
+                if (assetIds.isNotEmpty()) payload.put("assetIds", JSONArray(assetIds))
+                if (!targetAlg.isNullOrBlank()) payload.put("targetAlg", targetAlg)
+                if (fullCycle) payload.put("fullCycle", true)
+                if (paceSeconds != null) payload.put("paceSeconds", paceSeconds)
+                if (immediate) payload.put("immediate", true)
+                client.signedPost("swap", "/api/v1/swap", payload, node.deviceId)
+            } catch (e: Exception) {
+                activity.runOnUiThread {
+                    onError()
+                    onWhisper("Command failed: ${e.message ?: "unreachable"}")
+                }
+            }
+        }
     }
 
     fun cancelActive() {

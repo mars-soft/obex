@@ -67,5 +67,44 @@ class InventoryModelTest {
         assertEquals(3600L, items[0].graceSeconds)
         assertTrue(items[0].canAutoRotate)
         assertTrue(items[0].needsAction)
+        assertFalse(items[0].isVendorOrUnsupported)
+    }
+
+    @Test
+    fun parserMapsVendorLockedReadinessToVendorModeEvenWhenMetadataSaysGuided() {
+        val state = JSONObject("""
+            {
+              "assets": [
+                {
+                  "id": "v1",
+                  "name": "APNS_KEY_P8",
+                  "scope": "repo:mobile",
+                  "connector": "1password",
+                  "currentAlg": "ES256",
+                  "readiness": "vendor-locked",
+                  "metadata": { "rotation": "guided", "issuer": "Apple" }
+                },
+                {
+                  "id": "k2",
+                  "name": "COOKIE_SECRET",
+                  "scope": "repo:mobile",
+                  "connector": "doppler",
+                  "currentAlg": "HS256",
+                  "readiness": "hot-swap",
+                  "metadata": { "rotation": "auto", "issuer": "Doppler" }
+                }
+              ],
+              "plan": { "byAsset": {}, "targetAlgs": {} }
+            }
+        """.trimIndent())
+        val items = InventoryParser.parse(state)
+        assertEquals(2, items.size)
+        assertEquals(RotationMode.VENDOR, items[0].rotation)
+        assertTrue(items[0].isVendorOrUnsupported)
+        assertFalse(items[0].canAutoRotate)
+        assertEquals(RotationMode.AUTO, items[1].rotation)
+        assertTrue(items[1].canAutoRotate)
+        assertFalse(items[1].needsAction)
+        assertFalse(items[1].isVendorOrUnsupported)
     }
 }

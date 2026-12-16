@@ -85,8 +85,7 @@ object AssetSheet {
                     val label = when {
                         chosen != null && !chosen.equals(item.currentAlg, ignoreCase = true) ->
                             "Rotate to ${ObexTheme.formatAlg(chosen)}"
-                        item.needsAction -> "Rotate key"
-                        else -> "Rotate anyway"
+                        else -> "Rotate key"
                     }
                     btn.text = label
                 }
@@ -112,11 +111,11 @@ object AssetSheet {
                 addCopyableLocation(activity, content, "Location (tap to copy)", item.location, copyVal, onCopyPath)
             }
 
-            val capability = when (item.rotation) {
-                RotationMode.AUTO -> "Automatic rotation via ${item.connector.ifBlank { "Obex" }}"
-                RotationMode.GUIDED -> "Guided rotation — update via ${item.issuer}"
-                RotationMode.VENDOR -> "Vendor-locked protocol — controlled by ${item.issuer}"
-                RotationMode.MANUAL -> if (item.kind == AssetKind.CODE) "Manual code change" else "Manual rotation"
+            val capability = when {
+                item.isVendorOrUnsupported -> "Unsupported / vendor-owned — controlled by ${item.issuer} (cannot be rotated by Obex)"
+                item.rotation == RotationMode.AUTO -> "One-tap rotation via ${item.connector.ifBlank { "Obex" }}"
+                item.rotation == RotationMode.GUIDED -> "Migration required — update via ${item.issuer}"
+                else -> if (item.kind == AssetKind.CODE) "Manual code refactor required" else "Manual migration required"
             }
             addField(activity, content, "Rotation", capability, mono = false)
 
@@ -201,9 +200,7 @@ object AssetSheet {
             ).apply { bottomMargin = d(12) })
 
             if (item.canAutoRotate) {
-                val fill = if (item.needsAction) ObexTheme.ink else ObexTheme.surfaceMuted
-                val fg = if (item.needsAction) ObexTheme.inkDark else ObexTheme.ink
-                val btn = ObexTheme.ctaButton(activity, if (item.needsAction) "Rotate key" else "Rotate anyway", fill, fg) {
+                val btn = ObexTheme.ctaButton(activity, "Rotate key", ObexTheme.ink, ObexTheme.inkDark) {
                     val chosen = selectedAlg?.takeIf { item.targetAlgs.size > 1 }
                     val forceAll = !item.needsAction || chosen != null
                     (box.tag as? android.app.Dialog)?.dismiss()

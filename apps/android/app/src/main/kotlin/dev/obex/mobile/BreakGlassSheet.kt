@@ -17,6 +17,9 @@ object BreakGlassSheet {
     fun show(
         activity: Activity,
         io: ExecutorService,
+        rotatableCount: Int,
+        nodeConnected: Boolean,
+        onRunFullCycle: (paceSeconds: Int, dryRun: Boolean, immediate: Boolean) -> Unit,
         onApproveOnNode: (String, String, (Boolean, String) -> Unit) -> Unit,
         onSyncFromNode: ((Boolean) -> Unit) -> Unit,
         showToast: (String) -> Unit
@@ -68,8 +71,8 @@ object BreakGlassSheet {
                 val finish = {
                     if (sheetBox.isAttachedToWindow) {
                         syncing = false
-                        syncBtn.text = "Sync from computer"
-                        ObexTheme.styleCta(activity, syncBtn, ObexTheme.ink, ObexTheme.inkDark, true)
+                        syncBtn.text = "Sync kill-switches"
+                        ObexTheme.styleCta(activity, syncBtn, ObexTheme.surfaceMuted, ObexTheme.ink, true)
                         renderPlaybooks()
                         val count = VaultStore.loadCachedPlaybooks(activity).size
                         val nowStr = SimpleDateFormat("h:mm:ss a", Locale.US).format(Date())
@@ -88,23 +91,41 @@ object BreakGlassSheet {
             sheetBox = box
             box.setPadding(d(22), d(16), d(22), d(22))
             box.addView(TextView(activity).apply {
-                text = "Emergency kill-switch"
+                text = "Break glass"
                 setTextColor(ObexTheme.ink)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
                 typeface = ObexTheme.fontMedium
             }, ObexTheme.lpMatch(bottom = d(4)))
 
             box.addView(TextView(activity).apply {
-                text = "Revoke cloud accounts & servers straight from this phone — even if your computer is stolen or offline."
+                text = "Run a rate-limited full-cycle key rotation, or fire offline cloud kill-switches."
                 setTextColor(ObexTheme.inkDim)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            }, ObexTheme.lpMatch(bottom = d(4)))
+            }, ObexTheme.lpMatch(bottom = d(10)))
 
-            box.addView(TextView(activity).apply {
-                text = "Separate from Protection level, which checks and upgrades keys on your computer."
+            val scroll = ObexTheme.boundedScrollView(activity, 0.62f)
+            val scrollContent = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+
+            scrollContent.addView(
+                buildFullCycleCard(activity, rotatableCount, nodeConnected) { pace, dry, imm ->
+                    (box.tag as? android.app.Dialog)?.dismiss()
+                    onRunFullCycle(pace, dry, imm)
+                },
+                ObexTheme.lpMatch(bottom = d(14))
+            )
+
+            scrollContent.addView(ObexTheme.divider(activity), ObexTheme.lpMatch(bottom = d(12)))
+            scrollContent.addView(TextView(activity).apply {
+                text = "Offline cloud kill-switches"
+                setTextColor(ObexTheme.ink)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = ObexTheme.fontMedium
+            }, ObexTheme.lpMatch(bottom = d(2)))
+            scrollContent.addView(TextView(activity).apply {
+                text = "Revoke cloud accounts & servers straight from this phone — even if your computer is offline."
                 setTextColor(ObexTheme.inkMute)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            }, ObexTheme.lpMatch(bottom = d(10)))
+            }, ObexTheme.lpMatch(bottom = d(8)))
 
             syncBanner = TextView(activity).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -113,22 +134,23 @@ object BreakGlassSheet {
                 background = ObexTheme.roundedBg(activity, ObexTheme.surfaceMuted, 8)
                 visibility = View.GONE
             }
-            box.addView(syncBanner, ObexTheme.lpMatch(bottom = d(10)))
+            scrollContent.addView(syncBanner, ObexTheme.lpMatch(bottom = d(8)))
 
-            val scroll = ObexTheme.boundedScrollView(activity, 0.44f)
             listBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            scroll.addView(listBox)
-            box.addView(scroll, ObexTheme.lpMatch(bottom = d(14)))
+            scrollContent.addView(listBox, ObexTheme.lpMatch(bottom = d(12)))
 
-            syncBtn = ObexTheme.ctaButton(activity, "Sync from computer", ObexTheme.ink, ObexTheme.inkDark) {
+            syncBtn = ObexTheme.ctaButton(activity, "Sync kill-switches", ObexTheme.surfaceMuted, ObexTheme.ink) {
                 runSync(userInitiated = true)
             }
-            box.addView(syncBtn, ObexTheme.lpMatch(bottom = d(8)))
+            scrollContent.addView(syncBtn, ObexTheme.lpMatch(bottom = d(8)))
 
             vaultBtn = ObexTheme.ctaButton(activity, "Saved cloud tokens (0)", ObexTheme.surfaceMuted, ObexTheme.ink) {
                 VaultSheet.show(activity, io, showToast) { renderPlaybooks() }
             }
-            box.addView(vaultBtn, ObexTheme.lpMatch())
+            scrollContent.addView(vaultBtn, ObexTheme.lpMatch())
+
+            scroll.addView(scrollContent)
+            box.addView(scroll, ObexTheme.lpMatch())
 
             renderPlaybooks()
             if (VaultStore.loadCachedPlaybooks(activity).isEmpty()) {
@@ -137,6 +159,160 @@ object BreakGlassSheet {
                 }
             }
         }.show()
+    }
+
+    private fun buildFullCycleCard(
+        activity: Activity,
+        rotatableCount: Int,
+        nodeConnected: Boolean,
+        onStart: (paceSeconds: Int, dryRun: Boolean, immediate: Boolean) -> Unit
+    ): LinearLayout {
+        val d = { v: Int -> ObexTheme.dp(activity, v) }
+        var paceSeconds = 5
+        var immediate = false
+        val paceChips = mutableListOf<Pair<Int, TextView>>()
+        lateinit var etaView: TextView
+        lateinit var immCheck: TextView
+        lateinit var immNote: TextView
+
+        fun formatEta(count: Int, pace: Int): String {
+            if (count <= 0) return "No one-tap rotatable keys discovered yet"
+            val totalSecs = count * 2 + (count - 1).coerceAtLeast(0) * pace
+            val mins = totalSecs / 60
+            val secs = totalSecs % 60
+            val dur = if (mins > 0) "~${mins}m ${secs}s" else "~${secs}s"
+            return "Serial per broker · ${pace}s between keys · $dur · zero-downtime rollover"
+        }
+
+        fun refreshPaceUi() {
+            paceChips.forEach { (sec, tv) ->
+                val active = sec == paceSeconds
+                tv.setTextColor(if (active) ObexTheme.inkDark else ObexTheme.inkDim)
+                tv.background = ObexTheme.roundedBg(activity, if (active) ObexTheme.ink else ObexTheme.sheetBg, 8)
+            }
+            etaView.text = formatEta(rotatableCount, paceSeconds)
+        }
+
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(d(16), d(14), d(16), d(14))
+            background = ObexTheme.borderedBg(
+                activity,
+                if (rotatableCount > 0) ObexTheme.emberTint else ObexTheme.surfaceMuted,
+                if (rotatableCount > 0) ObexTheme.ember else ObexTheme.hairline,
+                radiusDp = 12,
+                strokeDp = 1
+            )
+        }
+
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topRow.addView(TextView(activity).apply {
+            text = "Full-cycle key rotation"
+            setTextColor(ObexTheme.ink)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = ObexTheme.fontMedium
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        topRow.addView(TextView(activity).apply {
+            text = "$rotatableCount ${if (rotatableCount == 1) "KEY" else "KEYS"}"
+            setTextColor(if (rotatableCount > 0) ObexTheme.warn else ObexTheme.inkMute)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = ObexTheme.fontMono
+            setPadding(d(7), d(3), d(7), d(3))
+            background = ObexTheme.roundedBg(activity, ObexTheme.sheetBg, 8)
+        })
+        card.addView(topRow, ObexTheme.lpMatch(bottom = d(4)))
+
+        etaView = TextView(activity).apply {
+            text = formatEta(rotatableCount, paceSeconds)
+            setTextColor(ObexTheme.inkDim)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        }
+        card.addView(etaView, ObexTheme.lpMatch(bottom = d(10)))
+
+        val paceRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        paceRow.addView(TextView(activity).apply {
+            text = "Pace:"
+            setTextColor(ObexTheme.inkMute)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, 0, d(8), 0)
+        })
+        listOf(3, 5, 10).forEachIndexed { idx, sec ->
+            val chip = TextView(activity).apply {
+                text = "${sec}s"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = ObexTheme.fontMono
+                setPadding(d(12), d(6), d(12), d(6))
+                setOnClickListener {
+                    paceSeconds = sec
+                    refreshPaceUi()
+                }
+            }
+            paceChips.add(sec to chip)
+            paceRow.addView(chip, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { if (idx > 0) leftMargin = d(6) })
+        }
+        card.addView(paceRow, ObexTheme.lpMatch(bottom = d(10)))
+
+        val immRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            setPadding(0, d(4), 0, d(8))
+        }
+        immCheck = InventoryRow.buildCheckBox(activity, checked = false, partial = false)
+        immNote = TextView(activity).apply {
+            text = "Breach revoke (skip rollover grace)"
+            setTextColor(ObexTheme.inkDim)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(d(10), 0, 0, 0)
+        }
+        immRow.addView(immCheck, LinearLayout.LayoutParams(d(18), d(18)))
+        immRow.addView(immNote, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        immRow.setOnClickListener {
+            immediate = !immediate
+            val next = InventoryRow.buildCheckBox(activity, checked = immediate, partial = false)
+            immCheck.text = next.text
+            immCheck.setTextColor(next.currentTextColor)
+            immCheck.background = next.background
+            immNote.setTextColor(if (immediate) ObexTheme.ember else ObexTheme.inkDim)
+            immNote.text = if (immediate) "Breach revoke ON — clears _PREVIOUS immediately" else "Breach revoke (skip rollover grace)"
+        }
+        card.addView(immRow, ObexTheme.lpMatch(bottom = d(6)))
+
+        val canRun = nodeConnected && rotatableCount > 0
+        val runLabel = when {
+            !nodeConnected -> "Connect to computer to run"
+            rotatableCount <= 0 -> "No rotatable keys"
+            else -> "Rotate all $rotatableCount keys (paced)"
+        }
+        val runBtn = ObexTheme.ctaButton(activity, runLabel, ObexTheme.ember, ObexTheme.ink) {
+            onStart(paceSeconds, false, immediate)
+        }
+        ObexTheme.styleCta(activity, runBtn, ObexTheme.ember, ObexTheme.ink, canRun)
+        card.addView(runBtn, ObexTheme.lpMatch(bottom = d(6)))
+
+        if (canRun) {
+            card.addView(TextView(activity).apply {
+                text = "Test full cycle first (dry run)"
+                setTextColor(ObexTheme.inkDim)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = ObexTheme.fontMedium
+                gravity = Gravity.CENTER
+                minimumHeight = d(40)
+                setOnClickListener { onStart(paceSeconds, true, immediate) }
+            }, ObexTheme.lpMatch())
+        }
+        refreshPaceUi()
+        return card
     }
 
     private fun buildEmptySetupCard(activity: Activity): LinearLayout {
