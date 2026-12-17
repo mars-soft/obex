@@ -2,6 +2,14 @@
 
 All notable changes to Obex are documented in this file.
 
+## [v0.2.14] - 2026-12-16
+
+### Added
+- **In-app update on Android:** Each time the app opens, it asks GitHub for the latest release. If a newer version exists, a sheet offers it; one tap downloads the APK, verifies it against the published `SHA256SUMS`, and installs it. The check reads the `releases/latest` redirect of `github.com/mars-soft/obex` only, accepts only a newer `vX.Y.Z` tag of that repository, and Android accepts only an APK signed with the same key as the installed app. The first update asks one time for the Android permission to install apps from obex.
+
+### Changed
+- Mobile apps bumped to `0.2.14` (build `17`).
+
 ## [v0.2.13] - 2026-12-16
 
 ### Security
