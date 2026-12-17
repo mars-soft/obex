@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         startStreamIfPaired()
+        UpdatePrompt.checkOnOpen(this) { showAppToast(it) }
     }
 
     override fun onStop() {
