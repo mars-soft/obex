@@ -137,12 +137,28 @@ deploy() {
   bash scripts/ship/deploy-release.sh --publish
 }
 
+socials() {
+  [ "${SHIP_QUEUE_JOB:-}" = deploy ] ||
+    { echo "Publication is managed by the queue: ship-queue deploy obex --env socials"; return 1; }
+  local branch="${SHIP_QUEUE_BASE_REF:-origin/main}" tip
+  branch="${branch#*/}"
+  tip=$(git ls-remote origin "refs/heads/$branch" 2>/dev/null | cut -f1)
+  [ -n "$tip" ] && [ "$(git rev-parse HEAD)" = "$tip" ] ||
+    { echo "Not published: this checkout is not at the tip of origin/$branch (${tip:-unknown})"; return 1; }
+  if command -v mars-social-deploy >/dev/null 2>&1; then
+    mars-social-deploy run
+  else
+    echo "mars-social-deploy not installed on PATH; skipping optional release-socials hook"
+  fi
+}
+
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
     body) body "${2:-}" ;;
     ci) ci ;;
     merge) merge "${2:-}" ;;
     deploy) deploy ;;
-    *) echo "usage: ship-steps.sh <body BODYFILE|ci|merge PR|deploy>" >&2; exit 2 ;;
+    socials) socials ;;
+    *) echo "usage: ship-steps.sh <body BODYFILE|ci|merge PR|deploy|socials>" >&2; exit 2 ;;
   esac
 fi

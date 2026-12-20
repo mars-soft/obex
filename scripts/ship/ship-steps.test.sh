@@ -260,6 +260,12 @@ assert_fails_matching "deploy refuses execution outside SHIP_QUEUE_JOB=deploy" '
 assert_fails_matching "deploy refuses execution when HEAD != origin/main" 'not at the tip of origin/main' \
   run_in_dir "$FIXTURE" env SHIP_QUEUE_JOB=deploy bash "$STEPS" deploy
 
+assert_fails_matching "socials refuses execution outside SHIP_QUEUE_JOB=deploy" 'Publication is managed by the queue' \
+  run_in_dir "$FIXTURE" env SHIP_QUEUE_JOB="" bash "$STEPS" socials
+
+assert_fails_matching "socials refuses execution when HEAD != origin/main" 'not at the tip of origin/main' \
+  run_in_dir "$FIXTURE" env SHIP_QUEUE_JOB=deploy bash "$STEPS" socials
+
 assert_passes "check-docs-sync passes on current repo" \
   env OBEX_CHECK_CHANGED_FILES=scripts/check-docs-sync.sh bash "$DOCS_SYNC"
 
