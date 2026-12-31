@@ -112,7 +112,6 @@ func ScanRepo(root string) ([]inventory.Asset, error) {
 			strings.HasPrefix(rel, "internal/webui/") ||
 			strings.HasPrefix(rel, "pkg/keyring/") ||
 			strings.HasPrefix(rel, "sdk/ts/") ||
-			rel == "internal/playbook/templates_pqc.go" ||
 			rel == "internal/remote/agent_prompt.go" ||
 			rel == "internal/remote/tls.go" ||
 			strings.HasSuffix(rel, "/ObexTheme.kt") ||

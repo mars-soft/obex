@@ -81,7 +81,7 @@ func buildPQCStarterPlaybook(templateName, id string, get func(string, string) s
 				Checklist: []string{
 					fmt.Sprintf("Pin hybrid PQ KexAlgorithms (mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com) in sshd_config on %s and in client ~/.ssh/config", host),
 					"Validate sshd configuration with sshd -t and reload sshd while keeping a fallback admin session open",
-					fmt.Sprintf("Generate /etc/ssh/ssh_host_ecdsa_p384_key (ecdsa-sha2-nistp384) and migrate authorized user keys away from ssh-rsa, ssh-dss, ecdsa-sha2-nistp256, and ssh-ed25519 on %s", host),
+					fmt.Sprintf("Generate /etc/ssh/ssh_host_ecdsa_p384_key (ecdsa-sha2-nistp384) and migrate authorized user keys away from ssh-rsa, legacy DSA, ECDSA P-256, and Ed25519 on %s", host),
 					"Restrict SSH ingress to private tailnet or admin CIDRs and confirm hybrid PQ KEX + P-384 host key negotiation with ssh -vv",
 				},
 			}},
