@@ -2,6 +2,16 @@
 
 All notable changes to Obex are documented in this file.
 
+## [v0.2.16] - 2026-12-31
+
+### Added
+- **Local WireGuard tunnel discovery (`internal/scanner/host_wireguard.go`):** Detects active WireGuard interfaces (`wg show all` with `WG_HIDE_KEYS=always` and `ip link show type wireguard` fallback, never reading raw PSK material) and classifies them as `wireguard-psk256` when all peers enforce 256-bit `PresharedKey`s or `wireguard` when any peer relies on Curve25519 alone.
+- **Internal TLS PEM certificate & key discovery (`internal/scanner/host_tls_certs.go`, `internal/scanner/vault_keys_tls.go`):** Detects Doppler `*_CA_PEM`, `*_CERT_PEM`, and `*_KEY_PEM` TLS secrets and local service TLS certs (`/etc/postgresql-tls/*.crt`, `/etc/nginx/ssl/*.pem`, `/etc/tls/*.pem`, plus optional `OBEX_TLS_CERT_GLOBS`), inspecting public X.509 certificates to report real observed algorithms (`DSA`, `RSA-*`, `ECDSA-P224`/`P256`/`P384`/`P521`, `Ed25519`) and flagging multi-cert CA bundles by their weakest member.
+- **1Password WireGuard PSK & TLS CA/cert coverage:** Recognizes 1Password WireGuard PSK backups (`wireguard-psk256` when PSK/PQ-tagged) and internal TLS CA/server cert items (`ECDSA-P384` when P-384-tagged).
+
+### Changed
+- Mobile apps bumped to `0.2.16` (build `19`).
+
 ## [v0.2.15] - 2026-12-31
 
 ### Security

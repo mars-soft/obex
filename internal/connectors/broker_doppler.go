@@ -312,6 +312,9 @@ func isAsymmetricDopplerName(name string) bool {
 		strings.HasSuffix(u, "_CERTIFICATE") ||
 		strings.HasSuffix(u, "_CERT") ||
 		strings.HasSuffix(u, "_CERT_PEM") ||
+		strings.HasSuffix(u, "_CA_PEM") ||
+		strings.HasSuffix(u, "_CA_CRT") ||
+		strings.HasSuffix(u, "_KEY_PEM") ||
 		strings.HasSuffix(u, "_RECIPIENT")
 }
 

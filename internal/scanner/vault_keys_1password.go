@@ -62,10 +62,22 @@ func ParseOnePasswordCryptoItems(raw []byte, now time.Time) []inventory.Asset {
 		if !ok {
 			continue
 		}
-		if spec.alg == "age-x25519" && hasPQTag(it.Tags) {
+		if spec.alg == "age-x25519" && hasAgePQTag(it.Tags) {
 			spec.alg = "age-x25519-pq"
 			spec.purpose = "Post-quantum hybrid age backup key"
 			spec.impact = "Post-quantum hybrid age keypair active."
+		}
+		if spec.alg == "wireguard" && (hasWireGuardPSKTag(it.Tags) || hasWireGuardPSKTitle(it.Title)) {
+			spec.alg = "wireguard-psk256"
+			spec.readiness = inventory.ReadinessNeedsRefactor
+			spec.rotation = "guided"
+			spec.purpose = "Post-quantum WireGuard tunnel with 256-bit PresharedKeys"
+			spec.impact = "256-bit WireGuard PresharedKeys active; rotate per-peer PSKs when needed."
+		}
+		if (spec.slot == "sign.tls" || spec.slot == "sign.tls.ca") && hasP384Hint(it.Title, it.Tags) {
+			spec.alg = "ECDSA-P384"
+			spec.purpose = "CNSA 1.0 ECDSA P-384 internal TLS CA & server certificate backup"
+			spec.impact = "CNSA 1.0 ECDSA P-384 active; rotate before expiry or when ML-DSA TLS lands."
 		}
 		vault := it.Vault.Name
 		if vault == "" {
@@ -111,10 +123,56 @@ func ParseOnePasswordCryptoItems(raw []byte, now time.Time) []inventory.Asset {
 	return out
 }
 
-func hasPQTag(tags []string) bool {
+func hasAgePQTag(tags []string) bool {
 	for _, t := range tags {
 		l := strings.ToLower(strings.TrimSpace(t))
 		if l == "pqc" || l == "age-pq" || l == "age-x25519-pq" || l == "mlkem" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWireGuardPSKTag(tags []string) bool {
+	for _, t := range tags {
+		l := strings.ToLower(strings.TrimSpace(t))
+		if l == "pqc" || l == "psk" || l == "wireguard-psk256" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWireGuardPSKTitle(title string) bool {
+	low := strings.ToLower(title)
+	for _, neg := range []string{"no psk", "without psk", "no-psk", "non-psk"} {
+		if strings.Contains(low, neg) {
+			return false
+		}
+	}
+	return hasToken(title, "psk") || hasToken(title, "psks") || hasToken(title, "presharedkey")
+}
+
+func isManagedWireGuardTitle(title string) bool {
+	low := strings.ToLower(title)
+	return strings.Contains(low, "fly.io") || hasToken(low, "fly") || hasToken(low, "tailscale") || hasToken(low, "cloudflare") || hasToken(low, "mullvad")
+}
+
+func isOnePasswordTLSCertTitle(title string) bool {
+	if !hasToken(title, "tls") && !hasToken(title, "ssl") {
+		return false
+	}
+	return hasToken(title, "cert") || hasToken(title, "certs") || hasToken(title, "certificate") || hasToken(title, "certificates") || hasToken(title, "ca")
+}
+
+func hasP384Hint(title string, tags []string) bool {
+	lt := strings.ToLower(title)
+	if strings.Contains(lt, "p-384") || strings.Contains(lt, "p384") || strings.Contains(lt, "secp384") {
+		return true
+	}
+	for _, t := range tags {
+		l := strings.ToLower(strings.TrimSpace(t))
+		if l == "p384" || l == "p-384" || l == "ecdsa-p384" {
 			return true
 		}
 	}
@@ -160,11 +218,27 @@ func classifyOnePasswordTitle(title, cat string) (cryptoKeySpec, bool) {
 			rotation: "vendor", issuer: "Apple", purpose: "Apple Push Notification (APNs) ECDSA P-256 key",
 			impact: "Apple mandates ECDSA P-256 (ES256); create new APNs P8 key in Apple Developer portal and update apps.",
 		}, true
-	case strings.Contains(l, "wireguard") && strings.Contains(l, "key"):
+	case strings.Contains(l, "wireguard") && (hasToken(l, "key") || hasToken(l, "keys") || hasToken(l, "psk") || hasToken(l, "psks") || hasToken(l, "tunnel")):
+		readiness := inventory.ReadinessNeedsRefactor
+		rotation := "guided"
+		if isManagedWireGuardTitle(title) {
+			readiness = inventory.ReadinessVendorLocked
+			rotation = "vendor"
+		}
 		return cryptoKeySpec{
-			slot: "tunnel", alg: "wireguard", readiness: inventory.ReadinessVendorLocked,
-			rotation: "vendor", issuer: "WireGuard", purpose: "WireGuard tunnel private key",
-			impact: "WireGuard uses Curve25519; rotate peer key manually in provider console when needed.",
+			slot: "tunnel", alg: "wireguard", readiness: readiness,
+			rotation: rotation, issuer: "WireGuard", purpose: "WireGuard tunnel private key",
+			impact: "WireGuard uses Curve25519; add 256-bit PresharedKeys or rotate peer key manually when needed.",
+		}, true
+	case isOnePasswordTLSCertTitle(title):
+		slot := "sign.tls"
+		if hasToken(title, "ca") && !hasToken(title, "server") {
+			slot = "sign.tls.ca"
+		}
+		return cryptoKeySpec{
+			slot: slot, alg: "RSA-2048", readiness: inventory.ReadinessNeedsRefactor,
+			rotation: "guided", issuer: "Self-hosted", purpose: "Internal TLS CA/certificate backup in 1Password",
+			impact: "Rotate internal TLS CA and server certificates to CNSA 1.0 ECDSA P-384.",
 		}, true
 	case strings.Contains(l, "age key") || strings.Contains(l, "age private"):
 		return cryptoKeySpec{

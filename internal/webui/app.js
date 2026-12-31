@@ -31,7 +31,7 @@ function formatAlg(raw) {
     "ssh-rsa": "RSA", "rsa-2048": "RSA-2048", "rsa-4096": "RSA-4096",
     "ssh-ed25519": "Ed25519", "eddsa": "Ed25519", "ed25519": "Ed25519",
     "ecdsa-p256": "ECDSA P-256", "ecdsa-256": "ECDSA P-256", "es256": "ES256 (P-256)",
-    "ecdsa-p384": "ECDSA P-384", "ecdsa-384": "ECDSA P-384", "es384": "ECDSA-384", "es512": "ECDSA-521",
+    "ecdsa-p384": "ECDSA P-384", "ecdsa-384": "ECDSA P-384", "es384": "ECDSA-384", "ecdsa-p521": "ECDSA-521", "es512": "ECDSA-521",
     "ecdsa-sha2-nistp256": "ECDSA P-256", "ecdsa-sha2-nistp384": "ECDSA P-384", "ecdsa-sha2-nistp521": "ECDSA P-521",
     "dsa": "DSA", "ssh-dss": "DSA", "dh-deprecated": "Weak DH", "ec-pairing": "EC Pairing", "ecdh-p256": "ECDH P-256",
     "wireguard": "WireGuard", "wireguard-psk256": "WG-PSK",

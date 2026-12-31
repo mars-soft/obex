@@ -39,14 +39,14 @@ Everyone is worried about RSA and public-key encryption getting cracked — by q
 
 ## Download & Install
 
-Direct downloads for the latest release (**v0.2.15** — see [CHANGELOG.md](CHANGELOG.md) and [All Releases](https://github.com/mars-soft/obex/releases/latest), verify with [`SHA256SUMS`](https://github.com/mars-soft/obex/releases/download/v0.2.15/SHA256SUMS)):
+Direct downloads for the latest release (**v0.2.16** — see [CHANGELOG.md](CHANGELOG.md) and [All Releases](https://github.com/mars-soft/obex/releases/latest), verify with [`SHA256SUMS`](https://github.com/mars-soft/obex/releases/download/v0.2.16/SHA256SUMS)):
 
 | Platform | Direct Download | How to install |
 | --- | --- | --- |
-| **Android (9+)** | [`obex_v0.2.15_android.apk`](https://github.com/mars-soft/obex/releases/download/v0.2.15/obex_v0.2.15_android.apk) *(signed release)* | Download on your phone and tap to install. After that, obex checks for a new release each time it opens and installs it with one tap. |
-| **iOS (17+)** | [`obex_v0.2.15_ios_unsigned.ipa`](https://github.com/mars-soft/obex/releases/download/v0.2.15/obex_v0.2.15_ios_unsigned.ipa) *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
-| **Linux CLI** | [`linux_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.15/obex_v0.2.15_linux_amd64.tar.gz) · [`linux_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.15/obex_v0.2.15_linux_arm64.tar.gz) | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
-| **macOS CLI** | [`darwin_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.15/obex_v0.2.15_darwin_arm64.tar.gz) *(Apple Silicon)* · [`darwin_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.15/obex_v0.2.15_darwin_amd64.tar.gz) *(Intel)* | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
+| **Android (9+)** | [`obex_v0.2.16_android.apk`](https://github.com/mars-soft/obex/releases/download/v0.2.16/obex_v0.2.16_android.apk) *(signed release)* | Download on your phone and tap to install. After that, obex checks for a new release each time it opens and installs it with one tap. |
+| **iOS (17+)** | [`obex_v0.2.16_ios_unsigned.ipa`](https://github.com/mars-soft/obex/releases/download/v0.2.16/obex_v0.2.16_ios_unsigned.ipa) *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
+| **Linux CLI** | [`linux_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.16/obex_v0.2.16_linux_amd64.tar.gz) · [`linux_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.16/obex_v0.2.16_linux_arm64.tar.gz) | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
+| **macOS CLI** | [`darwin_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.16/obex_v0.2.16_darwin_arm64.tar.gz) *(Apple Silicon)* · [`darwin_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.16/obex_v0.2.16_darwin_amd64.tar.gz) *(Intel)* | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
 
 ---
 

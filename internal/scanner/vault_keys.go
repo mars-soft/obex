@@ -68,6 +68,7 @@ func probeDopplerCryptoKeys(ctx context.Context, now time.Time) []inventory.Asse
 			items := ParseDopplerCryptoKeyNames(projName, targetCfg, keys, now)
 			if len(items) > 0 {
 				upgradeDopplerPQAgeAssets(dctx, projName, targetCfg, names, items)
+				upgradeDopplerTLSCertAssets(dctx, projName, targetCfg, names, items)
 				mu.Lock()
 				out = append(out, items...)
 				mu.Unlock()
@@ -352,6 +353,31 @@ func classifyProvisionedCryptoKey(upper, project string) (cryptoKeySpec, bool) {
 			rotation: "guided", issuer: "Self-hosted", connector: "1password",
 			purpose: "Age X25519 backup key",
 			impact:  "Generate new PQ-safe age keypair, re-encrypt backups, and update Doppler " + project + ".",
+		}, true
+	case isTLSPEMCAEnv(upper):
+		return cryptoKeySpec{
+			slot: "sign.tls.ca", alg: "RSA-4096", readiness: inventory.ReadinessNeedsRefactor,
+			rotation: "guided", issuer: "Self-hosted", connector: "doppler",
+			purpose: "Internal TLS PEM CA certificate",
+			impact:  "Rotate internal CA bundle to CNSA 1.0 ECDSA P-384 (dual-CA stage, reload servers, then prune legacy RSA CA) and update Doppler " + project + ".",
+		}, true
+	case isTLSPEMCertEnv(upper):
+		return cryptoKeySpec{
+			slot: "sign.tls", alg: "RSA-2048", readiness: inventory.ReadinessNeedsRefactor,
+			rotation: "guided", issuer: "Self-hosted", connector: "doppler",
+			purpose: "Internal TLS PEM server certificate (paired with private key)",
+			impact:  "Issue CNSA 1.0 ECDSA P-384 replacement certificate with its paired private key and update Doppler " + project + ".",
+		}, true
+	case isTLSPEMKeyEnv(upper):
+		slot := "sign.tls"
+		if isTLSPEMCAKeyEnv(upper) {
+			slot = "sign.tls.ca"
+		}
+		return cryptoKeySpec{
+			slot: slot, alg: "RSA-2048", readiness: inventory.ReadinessNeedsRefactor,
+			rotation: "guided", issuer: "Self-hosted", connector: "doppler",
+			purpose: "Internal TLS PEM private key (paired with server/CA certificate)",
+			impact:  "Rotate to CNSA 1.0 ECDSA P-384 keypair with paired certificate, reload TLS listeners, and update Doppler " + project + ".",
 		}, true
 	case isAsymmetricPublicOrCertEnv(upper):
 		return cryptoKeySpec{
