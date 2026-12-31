@@ -27,8 +27,10 @@ func TestEmbeddedAssetsServed(t *testing.T) {
 		}
 		if path == "/app.js" {
 			body := rec.Body.String()
-			if !strings.Contains(body, `"ml-dsa-65"`) || !strings.Contains(body, `"age-x25519-pq"`) {
-				t.Fatalf("app.js missing PQ algorithm labels")
+			for _, want := range []string{`"ml-dsa-65"`, `"age-x25519-pq"`, `"dh-deprecated"`, `"ec-pairing"`, `"ecdh-p256"`, `"sntrup761x25519-sha512@openssh.com"`} {
+				if !strings.Contains(body, want) {
+					t.Fatalf("app.js missing algorithm label %s", want)
+				}
 			}
 		}
 	}

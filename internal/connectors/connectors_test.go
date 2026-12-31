@@ -337,7 +337,7 @@ func TestSSHHostConnectorRotationAndRollback(t *testing.T) {
 				"sshdDropinPath": dropinPath,
 			},
 		},
-		TargetAlg: "ssh-ed25519",
+		TargetAlg: "ecdsa-sha2-nistp384",
 		NewKeyID:  "testkey1",
 	}
 
@@ -352,11 +352,24 @@ func TestSSHHostConnectorRotationAndRollback(t *testing.T) {
 		t.Fatalf("ssh verify: %v", err)
 	}
 	dropinRaw, err := os.ReadFile(dropinPath)
-	if err != nil || !strings.Contains(string(dropinRaw), "mlkem768x25519-sha256") {
-		t.Fatalf("expected hardened PQ sshd drop-in, got err=%v content=%q", err, string(dropinRaw))
+	if err != nil || !strings.Contains(string(dropinRaw), "mlkem768x25519-sha256") || !strings.Contains(string(dropinRaw), "ecdsa-sha2-nistp384") || !strings.Contains(string(dropinRaw), "HostKey "+staged.Material["keyPath"]) {
+		t.Fatalf("expected hardened PQ+P384 sshd drop-in referencing staged HostKey, got err=%v content=%q", err, string(dropinRaw))
 	}
-	if strings.Contains(string(dropinRaw), "nistp256") || strings.Contains(string(dropinRaw), "ssh_host_ecdsa_key") {
-		t.Fatalf("hardened sshd drop-in must not include ECDSA P-256: %q", string(dropinRaw))
+	if strings.Contains(string(dropinRaw), "nistp256") || strings.Contains(string(dropinRaw), "ssh-ed25519") {
+		t.Fatalf("hardened sshd drop-in must not include ECDSA P-256 or Ed25519: %q", string(dropinRaw))
+	}
+	missingDropin := filepath.Join(dir, "99-missing.conf")
+	missingReq := req
+	missingReq.Asset.Metadata = map[string]string{
+		"outputDir":      dir,
+		"sshdDropinPath": missingDropin,
+		"hostKeyPath":    filepath.Join(dir, "does-not-exist"),
+	}
+	if _, err := conn.Promote(context.Background(), missingReq, staged); err == nil {
+		t.Fatalf("expected Promote to refuse writing drop-in when HostKey file is missing")
+	}
+	if _, err := os.Stat(missingDropin); !os.IsNotExist(err) {
+		t.Fatalf("expected no drop-in written when HostKey is missing")
 	}
 	if err := conn.Rollback(context.Background(), req, staged); err != nil {
 		t.Fatalf("ssh rollback: %v", err)

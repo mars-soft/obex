@@ -19,6 +19,36 @@ type repoRule struct {
 
 var defaultRepoRules = []repoRule{
 	{
+		name:      "DSA (Digital Signature Algorithm)",
+		purpose:   "Immediate-risk DSA signature primitive — replace immediately with ML-DSA-65, HS256, or ECDSA P-384",
+		impact:    "Remove DSA immediately per USG Dec 2026 PQC advisory; migrate to ML-DSA-65, HS256, or CNSA 1.0 P-384.",
+		slot:      "sign.software",
+		alg:       "dsa",
+		readiness: inventory.ReadinessNeedsRefactor,
+		connector: "keyring-file",
+		pattern:   regexp.MustCompile(`(?i)(\b(dsa\.GenerateKey|DSAWithSHA|ssh-dss)\b|"crypto/dsa"|openssl\s+(dsaparam|genpkey[^\n]*-algorithm\s+dsa(?:\s|$))|generateKeyPairSync\([^)]*['"]dsa['"])`),
+	},
+	{
+		name:      "Deprecated Diffie-Hellman group",
+		purpose:   "Immediate-risk deprecated DH group (IKE 22/23/24, RFC 5114, weak MODP) — replace immediately with PQ-hybrid KEX",
+		impact:    "Remove deprecated DH groups immediately per USG Dec 2026 PQC advisory; enforce X25519MLKEM768 / mlkem768x25519-sha256.",
+		slot:      "kex",
+		alg:       "dh-deprecated",
+		readiness: inventory.ReadinessNeedsRefactor,
+		connector: "keyring-file",
+		pattern:   regexp.MustCompile(`(?i)(\b(diffie-hellman-group1-sha1|diffie-hellman-group14-sha1|diffie-hellman-group-exchange-sha1|modp1024|modp1536|modp1024s160|modp2048s224|modp2048s256|rfc5114|dhgroup2[234])\b|\bikev?[12]?\b[^\n]*\bgroup\s*2[234]\b|\boakley\b[^\n]*\bgroup\s*(1|2|5|2[234])\b)`),
+	},
+	{
+		name:      "EC Pairing-based cryptography",
+		purpose:   "Immediate-risk elliptic-curve pairing primitive (BLS12-381/BN254/Groth16/KZG) — mitigate immediately",
+		impact:    "Mitigate elliptic-curve pairing-based crypto immediately per USG Dec 2026 PQC advisory; migrate to hash/lattice-based or PQ-safe alternatives.",
+		slot:      "sign.software",
+		alg:       "ec-pairing",
+		readiness: inventory.ReadinessNeedsRefactor,
+		connector: "keyring-file",
+		pattern:   regexp.MustCompile(`(?i)\b(bls12[-_]?381|bn254|bn256|alt_bn128|groth16|ark[-_](bn254|bls12([-_]\d+)?|groth16|ec)|blst|py_ecc|c-kzg|gnark|halo2([-_](proofs|curves|gadgets))?)\b`),
+	},
+	{
 		name:      "ECDH / X25519 KEX",
 		purpose:   "Classical ECDH/X25519 key exchange — migrate to X25519MLKEM768",
 		impact:    "Replace classical ECDH and X25519 key exchange calls with hybrid ML-KEM (X25519MLKEM768).",
@@ -100,13 +130,13 @@ var defaultRepoRules = []repoRule{
 	},
 	{
 		name:      "Ed25519 / EdDSA",
-		purpose:   "Ed25519 signing reference — migrate to ML-DSA-65 or HS256",
-		impact:    "Update signing/verification algorithm in listed files to ML-DSA-65 or HS256.",
+		purpose:   "Ed25519 signing reference — migrate to ML-DSA-65, HS256, or CNSA 1.0 P-384",
+		impact:    "Update signing/verification algorithm in listed files to ML-DSA-65, HS256, or ECDSA P-384.",
 		slot:      "sign.software",
 		alg:       "EdDSA",
 		readiness: inventory.ReadinessNeedsRefactor,
 		connector: "keyring-file",
-		pattern:   regexp.MustCompile(`\b(EdDSA|ed25519\.GenerateKey|ed25519\.Sign)\b`),
+		pattern:   regexp.MustCompile(`\b(EdDSA|ed25519\.GenerateKey|ed25519\.Sign|ed25519\.SigningKey|Ed25519PrivateKey|ed25519[-_]dalek|ssh-ed25519)\b|@noble/ed25519`),
 	},
 	{
 		name:      "AES-CBC cipher",

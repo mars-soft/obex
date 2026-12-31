@@ -228,6 +228,7 @@ enum InventoryParser {
             a == "p256" || a == "p-256" || a == "p384" || a == "p-384" || a == "p521" || a == "p-521" ||
             a == "secp256r1" || a == "secp256k1" || a == "secp384r1" || a == "secp521r1" || a == "prime256v1" ||
             a.contains("ed25519") || a.contains("ed448") || a == "eddsa" ||
-            a == "x25519" || a == "age-x25519" || a == "x448" || a == "dsa" || a == "ssh-dss"
+            a == "x25519" || a == "age-x25519" || a == "x448" || a == "dsa" || a == "ssh-dss" ||
+            a.hasPrefix("dsa-") || a == "dh-deprecated" || a == "ec-pairing"
     }
 }

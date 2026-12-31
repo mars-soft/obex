@@ -298,14 +298,51 @@ func hasCryptoHint(s string) bool {
 		strings.Contains(s, "ES384") ||
 		strings.Contains(s, "ES512") ||
 		strings.Contains(s, "EdDSA") ||
+		strings.Contains(s, "Ed25519") ||
+		strings.Contains(s, "ed25519") ||
 		strings.Contains(s, "ecdsa.") ||
-		strings.Contains(s, "ed25519.") ||
 		strings.Contains(s, "elliptic.") ||
 		strings.Contains(s, "secp256") ||
 		strings.Contains(s, "secp384") ||
 		strings.Contains(s, "secp521") ||
 		strings.Contains(s, "prime256v1") ||
 		strings.Contains(s, "ecparam") ||
+		strings.Contains(s, "dsaparam") ||
+		strings.Contains(s, "crypto/dsa") ||
+		strings.Contains(s, "dsa.") ||
+		strings.Contains(s, "DSAWithSHA") ||
+		strings.Contains(s, "ssh-dss") ||
+		strings.Contains(s, "diffie-hellman-group") ||
+		strings.Contains(s, "modp1024") ||
+		strings.Contains(s, "modp1536") ||
+		strings.Contains(s, "modp2048s2") ||
+		strings.Contains(s, "rfc5114") ||
+		strings.Contains(s, "RFC5114") ||
+		strings.Contains(s, "dhgroup2") ||
+		strings.Contains(s, "DHGroup2") ||
+		strings.Contains(s, "ike=") ||
+		strings.Contains(s, "ikev1") ||
+		strings.Contains(s, "ikev2") ||
+		strings.Contains(s, "IKEv1") ||
+		strings.Contains(s, "IKEv2") ||
+		strings.Contains(s, "oakley") ||
+		strings.Contains(s, "Oakley") ||
+		strings.Contains(s, "bls12") ||
+		strings.Contains(s, "BLS12") ||
+		strings.Contains(s, "bn254") ||
+		strings.Contains(s, "BN254") ||
+		strings.Contains(s, "bn256") ||
+		strings.Contains(s, "BN256") ||
+		strings.Contains(s, "alt_bn128") ||
+		strings.Contains(s, "groth16") ||
+		strings.Contains(s, "Groth16") ||
+		strings.Contains(s, "ark-ec") ||
+		strings.Contains(s, "ark_ec") ||
+		strings.Contains(s, "blst") ||
+		strings.Contains(s, "py_ecc") ||
+		strings.Contains(s, "c-kzg") ||
+		strings.Contains(s, "gnark") ||
+		strings.Contains(s, "halo2") ||
 		strings.Contains(s, "genpkey") ||
 		strings.Contains(s, "generateKeyPairSync") ||
 		strings.Contains(s, "createECDH") ||
