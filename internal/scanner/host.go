@@ -26,6 +26,8 @@ func ScanLocalHost() ([]inventory.Asset, error) {
 	out = append(out, scanSSHUserKeys(host, now)...)
 	out = append(out, scanSSHHostKeys(host, now)...)
 	out = append(out, scanSSHDKexPolicy(host, now)...)
+	out = append(out, scanWireGuardInterfaces(host, now)...)
+	out = append(out, scanHostServiceTLSCerts(host, now)...)
 	out = append(out, scanGPGKeys(host, now)...)
 	out = append(out, scanTailscaleLock(host, now)...)
 	return out, nil

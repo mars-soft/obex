@@ -18,8 +18,8 @@ android {
         applicationId = "dev.obex.mobile"
         minSdk = 28
         targetSdk = 35
-        versionCode = 18
-        versionName = "0.2.15"
+        versionCode = 19
+        versionName = "0.2.16"
     }
 
     val ksPath = System.getenv("OBEX_KEYSTORE_PATH")
