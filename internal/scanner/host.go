@@ -25,6 +25,7 @@ func ScanLocalHost() ([]inventory.Asset, error) {
 
 	out = append(out, scanSSHUserKeys(host, now)...)
 	out = append(out, scanSSHHostKeys(host, now)...)
+	out = append(out, scanSSHDKexPolicy(host, now)...)
 	out = append(out, scanGPGKeys(host, now)...)
 	out = append(out, scanTailscaleLock(host, now)...)
 	return out, nil
@@ -144,7 +145,7 @@ func scanSSHUserKeys(host string, now time.Time) []inventory.Asset {
 				"label":    label,
 				"purpose":  strings.Join(purposeParts, " · "),
 				"usedBy":   usedBy,
-				"impact":   "Enforce PQ SSH KEX (mlkem768x25519-sha256) and migrate away from RSA/ECC SSH keys as PQ SSH auth rolls out.",
+				"impact":   "Enforce PQ SSH KEX (mlkem768x25519-sha256) and migrate RSA/DSA/P-256/Ed25519 SSH keys to ecdsa-sha2-nistp384 until PQ SSH auth rolls out.",
 				"tags":     strings.Join(tags, ","),
 			},
 			LastScannedAt: now,
@@ -194,7 +195,7 @@ func scanSSHHostKeys(host string, now time.Time) []inventory.Asset {
 				"label":    label,
 				"purpose":  purpose,
 				"usedBy":   "sshd",
-				"impact":   "Regenerate /etc/ssh host key and reload sshd; clients re-verify host fingerprint.",
+				"impact":   "Generate /etc/ssh/ssh_host_ecdsa_p384_key (ecdsa-sha2-nistp384), update HostKey in sshd_config, reload sshd, and update client known_hosts.",
 				"tags":     fmt.Sprintf("machine:%s,ssh,incoming", canon),
 			},
 			LastScannedAt: now,

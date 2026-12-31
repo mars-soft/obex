@@ -10,7 +10,7 @@ func pqcStarterCatalog() []StarterInfo {
 			Required: []string{"id", "project", "config", "secret_name", "recipient_name"},
 		},
 		{
-			Name: "pqc-ssh-kex-hardening", Description: "Guided checklist to pin hybrid PQ OpenSSH KexAlgorithms, remove legacy RSA/ECDSA keys, and restrict SSH to private CIDRs",
+			Name: "pqc-ssh-kex-hardening", Description: "Guided checklist to pin hybrid PQ OpenSSH KexAlgorithms, migrate SSH keys to ecdsa-sha2-nistp384, and restrict SSH to private CIDRs",
 			Provider: "hetzner", Scenario: ScenarioCryptoBreak, Tier: TierPortalChecklist,
 			Required: []string{"id", "host"},
 		},
@@ -68,7 +68,7 @@ func buildPQCStarterPlaybook(templateName, id string, get func(string, string) s
 			Scenario:    ScenarioCryptoBreak,
 			Tier:        TierPortalChecklist,
 			Order:       55,
-			Description: "Pin hybrid post-quantum OpenSSH KexAlgorithms, remove unused legacy RSA/ECDSA keys, and restrict SSH to private tailnet/admin CIDRs.",
+			Description: "Pin hybrid post-quantum OpenSSH KexAlgorithms, migrate SSH host/user keys away from RSA/DSA/P-256/Ed25519 to ecdsa-sha2-nistp384, and restrict SSH to private tailnet/admin CIDRs.",
 			Vars: map[string]string{
 				"host": host,
 			},
@@ -79,10 +79,10 @@ func buildPQCStarterPlaybook(templateName, id string, get func(string, string) s
 				Action:    ActionPortalChecklist,
 				PortalURL: portalURL,
 				Checklist: []string{
-					fmt.Sprintf("Pin hybrid PQ KexAlgorithms (mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com) in sshd_config on %s and in client ~/.ssh/config", host),
+					fmt.Sprintf("Pin hybrid PQ KexAlgorithms (mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com) in sshd_config on %s and in client ~/.ssh/config", host),
 					"Validate sshd configuration with sshd -t and reload sshd while keeping a fallback admin session open",
-					fmt.Sprintf("Remove unused ssh-rsa and ecdsa host keys and authorized user keys on %s", host),
-					"Restrict SSH ingress to private tailnet or admin CIDRs and confirm hybrid PQ KEX negotiation with ssh -vv",
+					fmt.Sprintf("Generate /etc/ssh/ssh_host_ecdsa_p384_key (ecdsa-sha2-nistp384) and migrate authorized user keys away from ssh-rsa, ssh-dss, ecdsa-sha2-nistp256, and ssh-ed25519 on %s", host),
+					"Restrict SSH ingress to private tailnet or admin CIDRs and confirm hybrid PQ KEX + P-384 host key negotiation with ssh -vv",
 				},
 			}},
 		}, true

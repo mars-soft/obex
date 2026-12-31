@@ -2,6 +2,16 @@
 
 All notable changes to Obex are documented in this file.
 
+## [v0.2.15] - 2026-12-31
+
+### Security
+- **USG December 2026 PQC Follow-Up policy & scanner coverage:** Updated `pq-hybrid-2026` (v3) and `rsa-evict-2026` (v3) to ban DSA, deprecated Diffie-Hellman groups (IKE 22/23/24, RFC 5114, weak MODP), and elliptic-curve pairing-based cryptography (`bls12-381`, `bn254`, `groth16`, `kzg`), and updated `pq-hybrid-2026` to evict Ed25519/X25519 alongside P-256 while retaining CNSA 1.0 P-384/P-521 (`ecdsa-sha2-nistp384` for SSH) and PQ-hybrid KEX.
+- **New repository & SSHD detectors:** Added repo scanner rules for DSA, deprecated DH groups, and EC pairing-based libraries/curves, broadened Ed25519 detection (`ed25519-dalek`, `@noble/ed25519`, `Ed25519PrivateKey`), and added local `sshd_config` KEX policy scanning (`scanSSHDKexPolicy`).
+- **Hardened SSH connector & playbook guidance:** Updated `RenderHardenedSSHDConfig`, `TargetAlgorithmsForAsset`, and `pqc-ssh-kex-hardening` to prefer `ecdsa-sha2-nistp384` host/user keys with PQ-hybrid KEX.
+
+### Changed
+- Mobile apps bumped to `0.2.15` (build `18`), with algorithm display labels for DSA, Weak DH, EC Pairing, ECDSA-521, and OpenSSH PQ-hybrid KEX.
+
 ## [v0.2.14] - 2026-12-16
 
 ### Added

@@ -17,11 +17,20 @@ func TestBuiltinProfilesResolveAndCompliance(t *testing.T) {
 	if !p.IsBanned("ECDSA-P256") || !p.IsBanned("ES256") || !p.IsBanned("ecdsa-sha2-nistp256") || !p.IsBanned("secp256r1") || !p.IsBanned("sha1") || !p.IsBanned("md5") {
 		t.Fatalf("expected P-256 and weak hashes to be banned under pq-hybrid-2026")
 	}
-	if p.IsBanned("HS256") || p.IsBanned("EdDSA") || p.IsBanned("ECDSA-P384") || p.IsBanned("aes-256-gcm") || p.IsBanned("") {
+	if !p.IsBanned("EdDSA") || !p.IsBanned("ed25519") || !p.IsBanned("ssh-ed25519") || !p.IsBanned("x25519") || !p.IsBanned("dh-deprecated") || !p.IsBanned("ec-pairing") || !p.IsBanned("bls12-381") || !p.IsBanned("bn254") || !p.IsBanned("dsa") {
+		t.Fatalf("expected Ed25519/X25519, DSA, deprecated DH, and EC pairing to be banned under pq-hybrid-2026")
+	}
+	if p.IsBanned("HS256") || p.IsBanned("ES384") || p.IsBanned("ECDSA-P384") || p.IsBanned("ecdsa-sha2-nistp384") || p.IsBanned("aes-256-gcm") || p.IsBanned("x25519mlkem768") || p.IsBanned("mlkem768x25519-sha256") || p.IsBanned("") {
 		t.Fatalf("unexpected ban on compliant/empty alg")
 	}
-	if !p.IsCompliant("sign.software", "HS256") || !p.IsCompliant("sign.software", "EdDSA") || p.IsCompliant("sign.software", "RS256") || p.IsCompliant("sign.software", "ES256") {
+	if !p.IsCompliant("sign.software", "HS256") || !p.IsCompliant("sign.software", "ES384") || !p.IsCompliant("sign.software", "ML-DSA-65") || p.IsCompliant("sign.software", "EdDSA") || p.IsCompliant("sign.software", "RS256") || p.IsCompliant("sign.software", "ES256") {
 		t.Fatalf("sign.software compliance mismatch")
+	}
+	if !p.IsCompliant("sign.ssh", "ecdsa-sha2-nistp384") || p.IsCompliant("sign.ssh", "ssh-ed25519") || p.IsCompliant("sign.ssh", "ecdsa-sha2-nistp256") {
+		t.Fatalf("sign.ssh compliance mismatch")
+	}
+	if !p.IsCompliant("kex", "mlkem768x25519-sha256") || !p.IsCompliant("kex", "sntrup761x25519-sha512@openssh.com") || p.IsCompliant("kex", "dh-deprecated") || p.IsCompliant("kex", "ecdh-p256") {
+		t.Fatalf("kex compliance mismatch")
 	}
 	if !p.IsCompliant("sign.tls", "ECDSA-P384") || p.IsCompliant("sign.tls", "ECDSA-P256") {
 		t.Fatalf("sign.tls compliance mismatch")
@@ -44,6 +53,9 @@ func TestBuiltinProfilesResolveAndCompliance(t *testing.T) {
 	if tgt, ok := p.TargetForSlot("sign.software"); !ok || tgt != "HS256" {
 		t.Fatalf("sign.software target got (%q, %v)", tgt, ok)
 	}
+	if tgt, ok := p.TargetForSlot("sign.ssh"); !ok || tgt != "ecdsa-sha2-nistp384" {
+		t.Fatalf("sign.ssh target got (%q, %v)", tgt, ok)
+	}
 	if tgt, ok := p.TargetForSlot("sign.tls.ca"); !ok || tgt != "ECDSA-P384" {
 		t.Fatalf("sign.tls.ca target got (%q, %v)", tgt, ok)
 	}
@@ -55,8 +67,11 @@ func TestBuiltinProfilesResolveAndCompliance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve rsa-evict-2026: %v", err)
 	}
-	if !rsaEvict.IsBanned("ssh-rsa") || !rsaEvict.IsCompliant("sign.ssh", "ssh-ed25519") || rsaEvict.IsCompliant("sign.tls", "ECDSA-P256") {
+	if !rsaEvict.IsBanned("ssh-rsa") || !rsaEvict.IsBanned("dsa") || !rsaEvict.IsBanned("dh-deprecated") || !rsaEvict.IsBanned("ec-pairing") || !rsaEvict.IsBanned("diffie-hellman-group1-sha1") || !rsaEvict.IsBanned("diffie-hellman-group14-sha1") || !rsaEvict.IsCompliant("sign.ssh", "ecdsa-sha2-nistp384") || rsaEvict.IsCompliant("sign.tls", "ECDSA-P256") {
 		t.Fatalf("rsa-evict-2026 policy mismatch")
+	}
+	if rsaEvict.IsBanned("diffie-hellman-group14-sha256") || rsaEvict.IsBanned("diffie-hellman-group16-sha512") || rsaEvict.IsBanned("diffie-hellman-group18-sha512") {
+		t.Fatalf("rsa-evict-2026 must not ban RFC 8268 MODP groups as deprecated group1")
 	}
 
 	lockdown, err := Resolve("symmetric-lockdown")
@@ -124,8 +139,11 @@ func TestPQCEvict2026AndHardenedLockdown(t *testing.T) {
 	if !pqc.IsCompliant("sign.hardware", "ML-DSA-65") || !pqc.IsCompliant("sign.hardware", "HS256") {
 		t.Fatalf("pqc-evict-2026 sign.hardware should allow ML-DSA-65 and HS256")
 	}
-	if !pqc.IsCompliant("kex", "mlkem768x25519-sha256") || !pqc.IsCompliant("kex", "sntrup761x25519-sha512") {
+	if !pqc.IsCompliant("kex", "mlkem768x25519-sha256") || !pqc.IsCompliant("kex", "sntrup761x25519-sha512") || !pqc.IsCompliant("kex", "sntrup761x25519-sha512@openssh.com") {
 		t.Fatalf("pqc-evict-2026 kex should allow hybrid PQ KEX variants")
+	}
+	if !lockdown.IsCompliant("kex", "mlkem768x25519-sha256") || !lockdown.IsCompliant("kex", "sntrup761x25519-sha512@openssh.com") {
+		t.Fatalf("symmetric-lockdown kex should allow OpenSSH hybrid PQ KEX variants")
 	}
 	if !pqc.IsCompliant("backup", "age-x25519-pq") || !pqc.IsCompliant("backup", "aes-256-gcm") || pqc.IsCompliant("backup", "age-x25519") {
 		t.Fatalf("pqc-evict-2026 backup compliance mismatch")

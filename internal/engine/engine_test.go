@@ -441,3 +441,14 @@ func TestBuildPlanRespectsGuidedManualVendorMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestTargetAlgorithmsForHostSSHRespectsSlot(t *testing.T) {
+	signTargets := TargetAlgorithmsForAsset(inventory.Asset{Connector: "host-ssh", Slot: "sign.ssh"})
+	if len(signTargets) == 0 || signTargets[0] != "ecdsa-sha2-nistp384" {
+		t.Fatalf("expected sign.ssh host-ssh targets starting with ecdsa-sha2-nistp384, got %v", signTargets)
+	}
+	kexTargets := TargetAlgorithmsForAsset(inventory.Asset{Connector: "host-ssh", Slot: "kex"})
+	if len(kexTargets) != 0 {
+		t.Fatalf("expected kex host-ssh asset to have no signature target algs, got %v", kexTargets)
+	}
+}

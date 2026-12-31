@@ -102,7 +102,7 @@ func ParseGitHubSSHKeys(raw string, now time.Time) []inventory.Asset {
 				"label":       label,
 				"purpose":     "SSH key authenticating Git push & pull to GitHub",
 				"usedBy":      "GitHub",
-				"impact":      "Adds replacement Ed25519 key to GitHub before removing old key.",
+				"impact":      "Adds replacement ECDSA P-384 (ecdsa-sha2-nistp384) key to GitHub before removing old key.",
 				"tags":        "broker:github,ssh,outgoing",
 			},
 			LastScannedAt: now,

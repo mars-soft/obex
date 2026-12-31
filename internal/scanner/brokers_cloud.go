@@ -101,7 +101,7 @@ func ParseHetznerSSHKeys(raw []byte, now time.Time) []inventory.Asset {
 				"label":         label,
 				"purpose":       purpose,
 				"usedBy":        "Hetzner Cloud",
-				"impact":        "Upload new Ed25519 key in Hetzner, update authorized_keys on existing servers, then remove old key.",
+				"impact":        "Upload new ECDSA P-384 (ecdsa-sha2-nistp384) key in Hetzner, update authorized_keys on existing servers, then remove old key.",
 				"tags":          "broker:hetzner,ssh,fleet",
 			},
 			LastScannedAt: now,

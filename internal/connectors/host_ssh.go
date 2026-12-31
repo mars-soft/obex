@@ -96,10 +96,10 @@ func (c *SSHHostConnector) Rollback(_ context.Context, req SwapRequest, staged P
 
 func RenderHardenedSSHDConfig() string {
 	return strings.Join([]string{
-		"HostKey /etc/ssh/ssh_host_ed25519_key",
-		"KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com",
-		"PubkeyAcceptedAlgorithms ssh-ed25519,sk-ssh-ed25519@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521",
-		"HostKeyAlgorithms ssh-ed25519,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521",
+		"HostKey /etc/ssh/ssh_host_ecdsa_p384_key",
+		"KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com",
+		"PubkeyAcceptedAlgorithms ecdsa-sha2-nistp384,ecdsa-sha2-nistp521",
+		"HostKeyAlgorithms ecdsa-sha2-nistp384,ecdsa-sha2-nistp521",
 		"PasswordAuthentication no",
 		"",
 	}, "\n")

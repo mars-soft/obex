@@ -39,14 +39,14 @@ Everyone is worried about RSA and public-key encryption getting cracked — by q
 
 ## Download & Install
 
-Direct downloads for the latest release (**v0.2.14** — see [CHANGELOG.md](CHANGELOG.md) and [All Releases](https://github.com/mars-soft/obex/releases/latest), verify with [`SHA256SUMS`](https://github.com/mars-soft/obex/releases/download/v0.2.14/SHA256SUMS)):
+Direct downloads for the latest release (**v0.2.15** — see [CHANGELOG.md](CHANGELOG.md) and [All Releases](https://github.com/mars-soft/obex/releases/latest), verify with [`SHA256SUMS`](https://github.com/mars-soft/obex/releases/download/v0.2.15/SHA256SUMS)):
 
 | Platform | Direct Download | How to install |
 | --- | --- | --- |
-| **Android (9+)** | [`obex_v0.2.14_android.apk`](https://github.com/mars-soft/obex/releases/download/v0.2.14/obex_v0.2.14_android.apk) *(signed release)* | Download on your phone and tap to install. After that, obex checks for a new release each time it opens and installs it with one tap. |
-| **iOS (17+)** | [`obex_v0.2.14_ios_unsigned.ipa`](https://github.com/mars-soft/obex/releases/download/v0.2.14/obex_v0.2.14_ios_unsigned.ipa) *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
-| **Linux CLI** | [`linux_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.14/obex_v0.2.14_linux_amd64.tar.gz) · [`linux_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.14/obex_v0.2.14_linux_arm64.tar.gz) | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
-| **macOS CLI** | [`darwin_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.14/obex_v0.2.14_darwin_arm64.tar.gz) *(Apple Silicon)* · [`darwin_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.14/obex_v0.2.14_darwin_amd64.tar.gz) *(Intel)* | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
+| **Android (9+)** | [`obex_v0.2.15_android.apk`](https://github.com/mars-soft/obex/releases/download/v0.2.15/obex_v0.2.15_android.apk) *(signed release)* | Download on your phone and tap to install. After that, obex checks for a new release each time it opens and installs it with one tap. |
+| **iOS (17+)** | [`obex_v0.2.15_ios_unsigned.ipa`](https://github.com/mars-soft/obex/releases/download/v0.2.15/obex_v0.2.15_ios_unsigned.ipa) *(unsigned)* | Sideload with [AltStore](https://altstore.io), [SideStore](https://sidestore.io), or [Sideloadly](https://sideloadly.io), or sign and install directly from Xcode (`apps/ios`). |
+| **Linux CLI** | [`linux_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.15/obex_v0.2.15_linux_amd64.tar.gz) · [`linux_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.15/obex_v0.2.15_linux_arm64.tar.gz) | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
+| **macOS CLI** | [`darwin_arm64`](https://github.com/mars-soft/obex/releases/download/v0.2.15/obex_v0.2.15_darwin_arm64.tar.gz) *(Apple Silicon)* · [`darwin_amd64`](https://github.com/mars-soft/obex/releases/download/v0.2.15/obex_v0.2.15_darwin_amd64.tar.gz) *(Intel)* | Extract `obex` into your `PATH`, or install via `go install github.com/mars-soft/obex/cmd/obex@latest`. |
 
 ---
 
@@ -102,13 +102,13 @@ obex scan -repos "$DEMO/demo-app" -host=false
 # 2. Preview what Normal protection wants to fix (zero disk changes)
 obex swap -profile pq-hybrid-2026
 
-# 3. Planned rotation LIVE: RS256 -> EdDSA (keeps legacy-rsa-1 verify-only for 1h TTL; default target is HS256)
-obex swap -profile pq-hybrid-2026 -alg EdDSA -dry-run=false
+# 3. Planned rotation LIVE: RS256 -> ES384 (keeps legacy-rsa-1 verify-only for 1h TTL; default target is HS256)
+obex swap -profile pq-hybrid-2026 -alg ES384 -dry-run=false
 
 # 4. Safe deferred cleanup (keeps keys in grace; removes keys once retireAfter expires)
 obex retire
 
-# 5. Simulate an active breach: rotate LIVE EdDSA -> HS256 and revoke old keys immediately
+# 5. Simulate an active breach: rotate LIVE ES384 -> HS256 and revoke old keys immediately
 obex swap -profile symmetric-lockdown -dry-run=false
 
 # 6. Verify the HMAC-SHA256 authenticated, SHA-256 hash-chained audit log
@@ -128,8 +128,8 @@ obex audit
       "assetName": "api-jwt",
       "status": "ok",
       "beforeAlg": "RS256",
-      "afterAlg": "EdDSA",
-      "detail": "staged signing key k-...-01 (EdDSA) alongside legacy-rsa-1 -> promoted signing active key to k-...-01 -> kept signing key legacy-rsa-1 for verify-only until ... (1h0m0s TTL grace)"
+      "afterAlg": "ES384",
+      "detail": "staged signing key k-...-01 (ES384) alongside legacy-rsa-1 -> promoted signing active key to k-...-01 -> kept signing key legacy-rsa-1 for verify-only until ... (1h0m0s TTL grace)"
     }
   ]
 }
@@ -144,7 +144,7 @@ During planned rotations, `legacy-rsa-1` stays verify-only in `keys{}` until its
 To move all first-party signing and encryption calls in a repository into **one fixed-format helper file** backed by `OBEX_KEYRING_JSON` (Doppler/production env) or `*.obex-keyring.json` (local dev), run `obex helper init`:
 
 ```bash
-obex helper init --lang ts --dir src/lib --name app-crypto --env OBEX_KEYRING_JSON --with-keyring --alg EdDSA --retire-policy ttl --ttl 1h
+obex helper init --lang ts --dir src/lib --name app-crypto --env OBEX_KEYRING_JSON --with-keyring --alg HS256 --retire-policy ttl --ttl 1h
 ```
 
 Supported languages: `--lang ts` (`obex-crypto.ts`), `--lang go` (`obex_crypto.go`), `--lang py` (`obex_crypto.py`). Each keyring declares its retirement policy once (`"ttl"` + `graceSeconds` for session/JWT keys, `"reencrypt"` for AEAD encryption-at-rest keys, `"immediate"` for zero-TTL keys) so planned `obex swap` keeps in-flight tokens and encrypted rows working while `obex retire` / `obex retire -confirm-reencrypted` prunes expired keys safely — and `symmetric-lockdown` / `-immediate` still revokes immediately during a breach. You can also target any specific protocol per key or per slot directly from mobile, API (`targetAlg` / `slotOverrides`), or CLI (`obex swap -alg ML-DSA-87`, `-alg ES384`, `-alg HS512`, `-alg xchacha20-poly1305`, or `-slot-alg sign.software=ML-DSA-87,aead=xchacha20-poly1305`). Follow [skills/obex-migrate/SKILL.md](skills/obex-migrate/SKILL.md) to migrate first-party call sites once while keeping **vendor-locked** third-party protocols (Google FCM/OAuth, Cloudflare Access JWTs, external OIDC/JWKS, WebAuthn) untouched.
@@ -247,8 +247,8 @@ Built-in profiles cover day-to-day hardening and emergency crypto breaks — or 
 
 | Profile | Protection level | What it enforces |
 | --- | --- | --- |
-| `pq-hybrid-2026` | **Normal** | Upgrades RSA, ECDSA P-256, and legacy ciphers to `HS256`, CNSA 1.0 `ECDSA-P384` TLS, `Ed25519` SSH, `AES-256-GCM`, and post-quantum hybrid TLS (`X25519MLKEM768`). |
-| `rsa-evict-2026` | **Replace RSA** | Flags every RSA key and hardcoded RSA call across your fleet for immediate replacement. |
+| `pq-hybrid-2026` | **Normal** | Evicts RSA, DSA, deprecated DH, EC pairing, P-256, Ed25519/X25519, and legacy ciphers; upgrades to `HS256`, `ML-DSA-65`, CNSA 1.0 `ECDSA-P384` TLS/SSH, `AES-256-GCM`, and post-quantum hybrid KEX (`X25519MLKEM768` / `mlkem768x25519-sha256`). |
+| `rsa-evict-2026` | **Replace RSA** | Immediately flags RSA, DSA, deprecated DH groups, and EC pairing-based crypto across your fleet for replacement. |
 | `pqc-evict-2026` | **Quantum-ready** | Bans RSA, ECDSA, Ed25519, and classical X25519; migrates signing to NIST FIPS 204 `ML-DSA-65` and key exchange to `X25519MLKEM768`. |
 | `symmetric-lockdown` | **Emergency lockdown** | Last resort: evicts RSA, ECDSA, and Ed25519 into quantum-resistant symmetric `HMAC-256` (`HS256`) and `AES-256-GCM`. |
 

@@ -71,7 +71,9 @@ func TargetAlgorithmsForAsset(a inventory.Asset) []string {
 			}
 		}
 	case "host-ssh":
-		return []string{"ssh-ed25519", "ecdsa-sha2-nistp384"}
+		if a.Slot == "sign.ssh" {
+			return []string{"ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-ed25519"}
+		}
 	case "cloudflare":
 		if a.Slot == "kex.tls" {
 			return []string{"x25519mlkem768"}

@@ -233,3 +233,117 @@ func TestScanRepoSkipsDemoDataFixtures(t *testing.T) {
 		t.Fatalf("expected 0 findings from demo-data fixture, got %+v", assets)
 	}
 }
+
+func TestScanRepoDetectsDec2026ImmediateRiskCrypto(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "svc-legacy")
+	if err := os.MkdirAll(filepath.Join(repo, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"src/dsa.go":         "import \"crypto/dsa\"\n",
+		"src/dsa.sh":         "openssl dsaparam -out dsap.pem 2048\n",
+		"src/dsa_genpkey.sh": "openssl genpkey -algorithm dsa -out dsa.pem\n",
+		"src/mldsa_ok.sh":    "openssl genpkey -algorithm ML-DSA-65 -out mldsa.pem\nopenssl genpkey -algorithm SLH-DSA-SHA2-128s -out slh.pem\n",
+		"src/ike_dh.conf":    "ike=aes256-sha256-modp1024!\n",
+		"src/rfc5114.conf":   "ike=aes256-sha256-modp2048s256!\n",
+		"src/ssh_dh.conf":    "KexAlgorithms diffie-hellman-group14-sha1\n",
+		"src/prose_ok.ts":    "export const msg = 'looks like group 24 and oakley group 14 are ok';\n",
+		"src/zk.rs":          "use ark_bls12_381::Fr;\n",
+		"src/halo.rs":        "use halo2_proofs::plonk;\n",
+		"src/bls.ts":         "import blst from 'blst';\n",
+		"src/ed.rs":          "use ed25519_dalek::SigningKey;\n",
+	}
+	for rel, body := range files {
+		if err := os.WriteFile(filepath.Join(repo, rel), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assets, err := ScanRepo(repo)
+	if err != nil {
+		t.Fatalf("ScanRepo: %v", err)
+	}
+	byKey := map[string]inventory.Asset{}
+	for _, a := range assets {
+		byKey[a.Slot+"|"+a.CurrentAlg] = a
+	}
+	if a, ok := byKey["sign.software|dsa"]; !ok ||
+		!strings.Contains(a.Metadata["files"], "src/dsa.go") ||
+		!strings.Contains(a.Metadata["files"], "src/dsa.sh") ||
+		!strings.Contains(a.Metadata["files"], "src/dsa_genpkey.sh") ||
+		strings.Contains(a.Metadata["files"], "src/mldsa_ok.sh") {
+		t.Fatalf("unexpected DSA detection: %+v", a)
+	}
+	if a, ok := byKey["kex|dh-deprecated"]; !ok ||
+		!strings.Contains(a.Metadata["files"], "src/ike_dh.conf") ||
+		!strings.Contains(a.Metadata["files"], "src/rfc5114.conf") ||
+		!strings.Contains(a.Metadata["files"], "src/ssh_dh.conf") ||
+		strings.Contains(a.Metadata["files"], "src/prose_ok.ts") {
+		t.Fatalf("unexpected deprecated DH detection: %+v", a)
+	}
+	if a, ok := byKey["sign.software|ec-pairing"]; !ok ||
+		!strings.Contains(a.Metadata["files"], "src/zk.rs") ||
+		!strings.Contains(a.Metadata["files"], "src/halo.rs") ||
+		!strings.Contains(a.Metadata["files"], "src/bls.ts") {
+		t.Fatalf("unexpected EC pairing detection: %+v", a)
+	}
+	if a, ok := byKey["sign.software|EdDSA"]; !ok || !strings.Contains(a.Metadata["files"], "src/ed.rs") {
+		t.Fatalf("expected ed25519_dalek detection, got %+v", a)
+	}
+}
+
+func TestParseSSHDKexConfig(t *testing.T) {
+	now := time.Now().UTC()
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "pq-pinned", raw: "KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com\n", want: "mlkem768x25519-sha256"},
+		{name: "equals-syntax", raw: "KexAlgorithms=mlkem768x25519-sha256\n", want: "mlkem768x25519-sha256"},
+		{name: "unpinned", raw: "PasswordAuthentication no\n", want: "ecdh-p256"},
+		{name: "plus-modifier-keeps-defaults", raw: "KexAlgorithms +mlkem768x25519-sha256\n", want: "ecdh-p256"},
+		{name: "caret-modifier-keeps-defaults", raw: "KexAlgorithms ^mlkem768x25519-sha256\n", want: "ecdh-p256"},
+		{name: "plus-modifier-adds-weak-dh", raw: "KexAlgorithms +diffie-hellman-group1-sha1\n", want: "dh-deprecated"},
+		{name: "minus-modifier-removes-both", raw: "KexAlgorithms -diffie-hellman-group1-sha1,diffie-hellman-group14-sha1\n", want: "ecdh-p256"},
+		{name: "weak-dh-explicit", raw: "KexAlgorithms diffie-hellman-group14-sha1,mlkem768x25519-sha256\n", want: "dh-deprecated"},
+		{name: "strong-rfc8268-modp-not-deprecated", raw: "KexAlgorithms diffie-hellman-group14-sha256,diffie-hellman-group16-sha512\n", want: "ecdh-p256"},
+		{name: "conditional-match-ignored", raw: "Match Host 10.0.0.1\n  KexAlgorithms mlkem768x25519-sha256\n", want: "ecdh-p256"},
+		{name: "match-all-applies", raw: "Match Host 10.0.0.1\n  KexAlgorithms diffie-hellman-group1-sha1\nMatch all\n  KexAlgorithms mlkem768x25519-sha256\n", want: "mlkem768x25519-sha256"},
+	}
+	for _, tc := range cases {
+		got, ok := ParseSSHDKexConfig(tc.raw, "box", now)
+		if !ok || got.CurrentAlg != tc.want {
+			t.Fatalf("%s: got (ok=%v, alg=%q), want %q", tc.name, ok, got.CurrentAlg, tc.want)
+		}
+	}
+
+	// Verify Include precedence and per-file Match isolation.
+	dir := t.TempDir()
+	dropDir := filepath.Join(dir, "sshd_config.d")
+	if err := os.MkdirAll(dropDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropDir, "10-match.conf"), []byte("Match User alice\n  KexAlgorithms diffie-hellman-group1-sha1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropDir, "20-pq.conf"), []byte("KexAlgorithms mlkem768x25519-sha256\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mainCfg := filepath.Join(dir, "sshd_config")
+	if err := os.WriteFile(mainCfg, []byte("Include "+filepath.Join(dropDir, "*.conf")+"\nKexAlgorithms diffie-hellman-group1-sha1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	incAsset, ok := ParseSSHDConfigFile(mainCfg, "box", now)
+	if !ok || incAsset.CurrentAlg != "mlkem768x25519-sha256" {
+		t.Fatalf("expected Include drop-in before main KexAlgorithms to win with per-file Match isolation, got ok=%v alg=%q", ok, incAsset.CurrentAlg)
+	}
+
+	mainFirst := filepath.Join(dir, "sshd_config_main_first")
+	if err := os.WriteFile(mainFirst, []byte("KexAlgorithms diffie-hellman-group1-sha1\nInclude "+filepath.Join(dropDir, "*.conf")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mfAsset, ok := ParseSSHDConfigFile(mainFirst, "box", now)
+	if !ok || mfAsset.CurrentAlg != "dh-deprecated" {
+		t.Fatalf("expected main KexAlgorithms before Include to take precedence, got ok=%v alg=%q", ok, mfAsset.CurrentAlg)
+	}
+}
